@@ -690,86 +690,198 @@ canvas#ohlc-canvas {
 }
 .coin.photo.nft { border-radius: 12px; }
 
-/* ---------------- Indikator greed (meter + label + angka) ---------------- */
+/* ---------------- Weather hero (CoinGecko Fear & Greed) ---------------- */
 
-.greed-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 8px 0 10px;
-}
-
-.greed-label {
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
-}
-
-.greed-score {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink2);
-  background: rgba(28, 28, 46, 0.06);
-  padding: 3px 9px;
-  border-radius: 999px;
-}
-
-.greed-meter { margin: 4px 0 10px; }
-
-.greed-track {
+.card-weather {
   position: relative;
-  height: 8px;
-  border-radius: 4px;
-  background: linear-gradient(90deg,
-    var(--red) 0%, var(--red) 18%,
-    var(--amber) 22%, var(--amber) 38%,
-    var(--ink3) 42%, var(--ink3) 58%,
-    var(--green) 62%, var(--green) 78%,
-    var(--green-deep) 82%, var(--green-deep) 100%);
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  color: #083344;
+}
+
+.weather-clear {
+  background: linear-gradient(170deg, #38bdf8 0%, #7dd3fc 46%, #eaf6ff 100%);
+}
+
+.weather-cloudy {
+  background: linear-gradient(170deg, #94a3b8 0%, #c3cdd8 50%, #eef2f6 100%);
+  color: #1b2430;
+}
+
+.weather-storm {
+  background: linear-gradient(170deg, #223247 0%, #3a526b 55%, #5b7288 100%);
+  color: #eef5fb;
+}
+
+.weather-sky {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.weather-sun {
+  position: absolute;
+  right: 26px;
+  top: 24px;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: #fde047;
+  box-shadow: 0 0 0 14px rgba(253, 224, 71, 0.28);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+
+.weather-cloudy .weather-sun { opacity: 0.35; transform: scale(0.85); }
+.weather-storm .weather-sun { opacity: 0; }
+
+.weather-cloud {
+  position: absolute;
+  background: #fff;
+  border-radius: 999px;
+  opacity: 0.92;
+  animation: weatherDrift 9s ease-in-out infinite alternate;
+}
+
+.weather-cloud::before,
+.weather-cloud::after {
+  content: "";
+  position: absolute;
+  background: inherit;
+  border-radius: 50%;
+}
+
+.weather-cloud.c-a { width: 118px; height: 32px; right: 8%; top: 18px; }
+.weather-cloud.c-a::before { width: 50px; height: 50px; left: 16px; top: -25px; }
+.weather-cloud.c-a::after { width: 36px; height: 36px; right: 14px; top: -15px; }
+
+.weather-cloud.c-b {
+  width: 86px;
+  height: 24px;
+  right: 42%;
+  top: 86px;
+  opacity: 0.78;
+  animation-delay: -4s;
+}
+.weather-cloud.c-b::before { width: 38px; height: 38px; left: 12px; top: -19px; }
+.weather-cloud.c-b::after { width: 26px; height: 26px; right: 10px; top: -11px; }
+
+.weather-cloudy .weather-cloud,
+.weather-storm .weather-cloud { background: #cbd5e1; }
+
+.weather-rain {
+  position: absolute;
+  inset: 0;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.weather-storm .weather-rain { display: block; }
+
+.weather-rain i {
+  position: absolute;
+  top: -12%;
+  left: var(--x);
+  width: var(--w);
+  height: var(--h);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(191, 219, 254, 0) 0%,
+    rgba(191, 219, 254, 0.5) 42%,
+    rgba(226, 240, 255, 0.9) 100%
+  );
+  opacity: 0;
+  transform: rotate(12deg);
+  animation: weatherFall var(--t) linear infinite;
+  animation-delay: var(--d);
+  will-change: transform, opacity;
+}
+
+.weather-storm .weather-sky::after {
+  content: "";
+  position: absolute;
+  inset: 52% 0 0;
+  background: linear-gradient(to bottom, transparent, rgba(9, 16, 28, 0.35));
+}
+
+.weather-body {
+  position: relative;
+  z-index: 2;
+  padding: 18px 18px 16px;
+}
+
+.card-weather .weather-kicker {
+  margin: 0;
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.weather-temp {
+  margin: 10px 0 2px;
+  font-size: 64px;
+  font-weight: 800;
+  letter-spacing: -3px;
+  line-height: 0.95;
+}
+
+.weather-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weather-state {
+  font-size: 14px;
+  font-weight: 700;
   opacity: 0.9;
 }
 
-.greed-needle {
-  position: absolute;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  border-radius: 50%;
-  background: #fff;
-  border: 3px solid var(--ink);
-  box-shadow: 0 2px 6px rgba(28, 28, 46, 0.30);
-  transform: translateY(-50%);
+.weather-copy {
+  margin: 10px 0 0;
+  max-width: 34ch;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  opacity: 0.92;
 }
 
-.greed-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 8px;
-}
-
-.greed-zone {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.weather-source {
+  margin: 12px 0 0;
   font-size: 10px;
-  font-weight: 700;
-  color: var(--ink2);
+  opacity: 0.7;
 }
 
-.greed-zone i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
+@keyframes weatherDrift {
+  from { transform: translateX(-6px); }
+  to { transform: translateX(12px); }
 }
 
-.greed-zone.z-takut  i { background: var(--red); }
-.greed-zone.z-hati   i { background: var(--amber); }
-.greed-zone.z-netral i { background: var(--ink3); }
-.greed-zone.z-rakus   i { background: var(--green); }
-.greed-zone.z-sangat  i { background: var(--green-deep); }
+@keyframes weatherFall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(12deg);
+    opacity: 0;
+  }
+  12% { opacity: var(--o); }
+  86% { opacity: var(--o); }
+  100% {
+    transform: translate3d(var(--dr), var(--f), 0) rotate(12deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-cloud,
+  .weather-rain i { animation: none; }
+  .weather-rain,
+  .weather-storm .weather-rain { display: none; }
+}
 
 /* Sentiment chip */
 .sentiment-chip {
@@ -780,63 +892,9 @@ canvas#ohlc-canvas {
 }
 .sentiment-chip.sent-fear          { color: #fff; background: var(--red); }
 .sentiment-chip.sent-extreme-fear  { color: #fff; background: var(--red-deep); }
-.sentiment-chip.sent-neutral       { color: var(--ink2); background: rgba(28,28,46,0.08); }
+.sentiment-chip.sent-neutral       { color: #1b2430; background: rgba(255, 255, 255, 0.82); }
 .sentiment-chip.sent-greed         { color: #fff; background: var(--green); }
 .sentiment-chip.sent-extreme-greed { color: #fff; background: var(--green-deep); }
-
-/* 7-day history mini-bar */
-.greed-history {
-  margin: 8px 0 6px;
-  padding: 10px 0 0;
-  border-top: 1px solid var(--hairline);
-}
-.hist-titles {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--ink3);
-  margin-bottom: 4px;
-}
-.hist-row {
-  display: flex;
-  gap: 2px;
-  height: 16px;
-}
-.hb {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 2px;
-  font-size: 9px;
-  font-weight: 700;
-  color: #fff;
-  white-space: nowrap;
-}
-.hb.lb-low      { background: var(--red); }
-.hb.lb-mid-low   { background: var(--amber); }
-.hb.lb-mid       { background: var(--ink3); }
-.hb.lb-mid-high  { background: var(--green); }
-.hb.lb-high      { background: var(--green-deep); }
-
-.hist-meta {
-  font-size: 11px;
-  color: var(--ink2);
-  margin-top: 4px;
-  line-height: 1.5;
-}
-.hist-delta {
-  font-size: 10px;
-  font-weight: 600;
-}
-
-/* Atribution */
-.greed-source {
-  font-size: 10px;
-  color: var(--ink3);
-  margin: 4px 0 0;
-}
 
 
 /* ---------------- Lembaran detail (gem & NFT) ---------------- */

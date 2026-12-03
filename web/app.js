@@ -330,26 +330,66 @@ const SIG_TAG = {
   new: ['<span class="tag t-new">New</span>', "t-new"],
 };
 
-/* Fear/greed meter zone: red -> amber -> gray -> green -> deep green */
-const GREED_ZONES = [
-  { label: "Extreme Fear",  cls: "z-takut" },
-  { label: "Fear",          cls: "z-hati" },
-  { label: "Neutral",       cls: "z-netral" },
-  { label: "Greed",         cls: "z-rakus" },
-  { label: "Extreme Greed", cls: "z-sangat" },
-];
+/* Weather states mapped to the CoinGecko Fear & Greed score. */
+const WEATHER_STATES = {
+  clear: {
+    word: "Clear skies",
+    copy: "The market feels brave right now. That can change fast, so keep your plan.",
+  },
+  cloudy: {
+    word: "Cloudy",
+    copy: "The market is waiting for a direction — no strong move either way.",
+  },
+  storm: {
+    word: "Stormy",
+    copy: "People are selling. Days like this are volatile — avoid rushed decisions.",
+  },
+};
 
-function greedCardHtml(d) {
+function weatherKey(score) {
+  var s = Number(score);
+  if (!Number.isFinite(s)) return "cloudy";
+  if (s >= 60) return "clear";
+  if (s >= 40) return "cloudy";
+  return "storm";
+}
+
+/* Deterministic rain: varied streaks so the pattern never visibly repeats. */
+function rainDropsHtml(count) {
+  var seed = 20261203;
+  function rnd() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  var out = '';
+  for (var i = 0; i < count; i += 1) {
+    var near = i % 5 === 0;
+    var x = (2 + rnd() * 96).toFixed(2);
+    var delay = (-rnd() * 2.6).toFixed(2);
+    var dur = near ? (0.42 + rnd() * 0.34).toFixed(2) : (0.62 + rnd() * 0.52).toFixed(2);
+    var len = near ? (16 + rnd() * 14).toFixed(1) : (8 + rnd() * 11).toFixed(1);
+    var width = near ? (1.5 + rnd() * 0.8).toFixed(2) : (0.7 + rnd() * 0.5).toFixed(2);
+    var op = near ? (0.5 + rnd() * 0.32).toFixed(2) : (0.2 + rnd() * 0.26).toFixed(2);
+    var drift = (-4 + rnd() * 12).toFixed(1);
+    var fall = (300 + rnd() * 80).toFixed(0);
+    out +=
+      '<i style="--x:' + x + '%;--d:' + delay + 's;--t:' + dur + 's;--h:' + len +
+      'px;--w:' + width + 'px;--o:' + op + ';--dr:' + drift + 'px;--f:' + fall + 'px"></i>';
+  }
+  return out;
+}
+
+function weatherHeroHtml(d) {
   var score = Number(d.score);
-  var hasScore = !Number.isNaN(score);
-  var pos = hasScore ? Math.max(0, Math.min(100, score)) : 0;
-  var labelText = (d.label != null && String(d.label).trim())
-    ? dash(String(d.label).trim(), greedLabelFromScore(d.score))
-    : greedLabelFromScore(d.score);
-  var label = esc(labelText);
-  var legend = GREED_ZONES.map(
-    function(z) { return '<span class="greed-zone ' + z.cls + '"><i></i>' + z.label + '</span>'; }
-  ).join('');
+  var hasScore = Number.isFinite(score);
+  var key = weatherKey(score);
+  var state = WEATHER_STATES[key];
+
+  var labelText = hasScore
+    ? ((d.label != null && String(d.label).trim())
+        ? dash(String(d.label).trim(), greedLabelFromScore(score))
+        : greedLabelFromScore(score))
+    : "No reading";
 
   // Sentiment chip color mapping
   var sent = (d.sentiment || '').toLowerCase().replace(/\s+/g, '_');
@@ -359,60 +399,30 @@ function greedCardHtml(d) {
   else if (/neutral/.test(sent)) sentimentCls = 'sent-neutral';
   else if (/extreme\s*greed|extreme_greed/.test(sent)) sentimentCls = 'sent-extreme-greed';
   else if (/greed/.test(sent)) sentimentCls = 'sent-greed';
-  var sentimentChip = '';
-  if (d.sentiment != null && String(d.sentiment).trim()) {
-    var sLabel = dash(String(d.sentiment).trim()).replace(/_/g, ' ');
-    sentimentChip = '<span class="sentiment-chip ' + sentimentCls + '">' + esc(sLabel) + '</span>';
-  }
 
-  // 7-day history mini-bar
-  var histHtml = '';
-  if (Array.isArray(d.history) && d.history.length > 0) {
-    var first = d.history[0].value;
-    var lastVal = d.history[d.history.length - 1].value;
-    var delta = Number(lastVal) - Number(first);
-    var deltaTxt = delta > 0
-      ? '+' + numID(delta, 0, 0)
-      : delta < 0
-        ? '' + numID(delta, 0, 0)
-        : 'no change';
-    // mini bar: 7 cells showing values as width %
-    var bars = d.history.map(function(h) {
-      var v = Number(h.value);
-      if (!Number.isFinite(v)) v = 0;
-      var cls = v < 20 ? 'lb-low' : v < 40 ? 'lb-mid-low' : v < 60 ? 'lb-mid' : v < 80 ? 'lb-mid-high' : 'lb-high';
-      return '<span class="hb ' + cls + '" style="width:' + Math.max(5, v) + '%">' + v + '</span>';
-    }).join('');
-    histHtml = (
-      '<div class="greed-history">' +
-        '<div class="hist-titles"><span class="hist-start">7 days ago</span><span class="hist-now">now</span></div>' +
-        '<div class="hist-row">' + bars + '</div>' +
-        '<div class="hist-meta">' + esc(String(d.history[0].date)) + ' ' + dash(numID(first, 0, 0), '–') + '&nbsp;&nbsp;<b>→</b>&nbsp;' +
-          esc(String(d.history[d.history.length - 1].date)) + ' <b>' + dash(numID(lastVal, 0, 0), '–') + '</b>' +
-          '&nbsp;<span class="hist-delta">' + deltaTxt + '</span></div>' +
-      '</div>'
-    );
-  }
+  var chip = hasScore
+    ? '<span class="sentiment-chip ' + sentimentCls + '">' + esc(labelText) + '</span>'
+    : '';
+
+  var drops = rainDropsHtml(64);
 
   return (
-    '<div class="card card-greed">' +
-      '<h2>Fear &amp; Greed Index</h2>' +
-      '<div class="greed-head">' +
-        '<span class="greed-label">' + label + '</span>' +
-        sentimentChip +
-        (hasScore
-          ? '<span class="greed-score">' + numID(score, 0, 0) + ' / 100</span>'
-          : '') +
+    '<section class="card card-weather weather-' + key + '" ' +
+      'aria-label="Crypto market weather: ' + (hasScore ? numID(score, 0, 0) : 'unavailable') + ' out of 100, ' + esc(labelText) + '">' +
+      '<div class="weather-sky" aria-hidden="true">' +
+        '<span class="weather-sun"></span>' +
+        '<span class="weather-cloud c-a"></span>' +
+        '<span class="weather-cloud c-b"></span>' +
+        '<span class="weather-rain">' + drops + '</span>' +
       '</div>' +
-      '<div class="greed-meter" role="img" aria-label="Score ' + (hasScore ? numID(score, 0, 0) : '–') + ' out of 100">' +
-        '<div class="greed-track">' +
-          (hasScore ? '<span class="greed-needle" style="left:' + pos + '%"></span>' : '') +
-        '</div>' +
-        '<div class="greed-legend">' + legend + '</div>' +
+      '<div class="weather-body">' +
+        '<h2 class="weather-kicker">Crypto market weather</h2>' +
+        '<div class="weather-temp">' + (hasScore ? numID(score, 0, 0) + '&deg;' : '&ndash;') + '</div>' +
+        '<div class="weather-head">' + chip + '<span class="weather-state">' + esc(state.word) + '</span></div>' +
+        '<p class="weather-copy">' + esc(hasScore ? state.copy : 'The Fear and Greed reading is unavailable right now — check back in a minute.') + '</p>' +
+        '<p class="weather-source">Fear and Greed Index by CoinGecko</p>' +
       '</div>' +
-      histHtml +
-      '<p class="greed-source">Fear and Greed Index by CoinGecko</p>' +
-    '</div>'
+    '</section>'
   );
 }
 
@@ -444,13 +454,13 @@ async function loadHome() {
     .slice(0, 2);
 
   $("#home-root").innerHTML =
+    (gr ? weatherHeroHtml(gr) : "") +
     '<div class="card card-hero">' +
       "<h2>Today</h2>" +
       '<p class="desc">How much money moved in the Solana market in the last 24 hours.</p>' +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub">From ' + v.tokens.length + " top coins · updated " + relTime(v.updated_at) + "</p>" +
     "</div>" +
-    (gr ? greedCardHtml(gr) : "") +
     (gemsTop.length
       ? '<div class="card">' +
         "<h2>" + SIG_TAG["new"][0] + ' New coins getting busy</h2>' +
