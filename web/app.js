@@ -420,7 +420,7 @@ function weatherHeroHtml(d) {
         '<div class="weather-temp">' + (hasScore ? numID(score, 0, 0) + '&deg;' : '&ndash;') + '</div>' +
         '<div class="weather-head">' + chip + '<span class="weather-state">' + esc(state.word) + '</span></div>' +
         '<p class="weather-copy">' + esc(hasScore ? state.copy : 'The Fear and Greed reading is unavailable right now — check back in a minute.') + '</p>' +
-        '<p class="weather-source">Fear and Greed Index by CoinGecko</p>' +
+        '<p class="weather-source"><a href="https://www.coingecko.com" target="_blank" rel="noopener">Source: CoinGecko</a> — Fear and Greed Index</p>' +
       '</div>' +
     '</section>'
   );

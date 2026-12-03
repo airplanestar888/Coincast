@@ -14,7 +14,8 @@ jawaban jelas tanpa jargon:
 
 ## Akses API (sudah didapat)
 
-- Key Analyst (CoinGecko) di `server/.env` — `COINGECKO_API_KEY`, gitignored, tidak pernah di-commit
+- Key Analyst (CoinGecko) di `.env` root repo (atau `server/.env` sebagai
+  override lokal) — `COINGECKO_API_KEY`, gitignored, tidak pernah di-commit
 - Base URL: `https://pro-api.coingecko.com/api/v3`, header `x-cg-pro-api-key`
 - REST + WebSocket termasuk; Webhook tidak
 - Akses Analyst gratis berakhir 31 Des 2026; setelah itu perlu key berbayar atau Demo (fitur portfolio/pnl/safety butuh Analyst+)

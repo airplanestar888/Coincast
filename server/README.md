@@ -23,12 +23,17 @@ server runs API-only.
 | Endpoint | CoinGecko behind it |
 |---|---|
 | `GET /api/portfolio?address=<solana wallet>` | `/onchain/wallets/{address}/balances?networks=solana` |
+| `GET /api/pnl?address=<solana wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` |
+| `GET /api/safety?address=<solana wallet>` | `/onchain/networks/solana/tokens/{address}/info` for each top holding |
+| `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` (max 30) |
+| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info` and `/pools` |
+| `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` |
+| `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` |
 | `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` |
 | `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` |
 | `GET /api/nfts` | `/nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` |
 | `GET /api/nfts/:id` | `/nfts/{id}` |
-| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info` and `/pools` |
-| `GET /api/greed` | `/coins/solana/market_chart?days=365&interval=daily` + `/coins/markets?ids=solana` |
+| `GET /api/greed` | `/global` + `/global/fear_and_greed_chart?days=7` |
 | `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` |
 | `GET /api/health` | `/ping` |
 
@@ -45,14 +50,14 @@ Fields that upstream may not have, and what we send instead:
 - `/api/gems` → `age_hours`, `market_cap_usd`, `coingecko_coin_id`: `null` when
   GeckoTerminal has no creation time / no market cap / the token is unlisted.
   `age_hours` is always present as a key (number or `null`), never `undefined`.
-- `/api/greed` → `score` uses the contracted formula (dividing by a *monthly*
-  average volume), so a normal day sits at ratio ≈ 0.05 and the score clamps to
-  0. `diagnostics.ratio_vs_daily` / `diagnostics.score_vs_daily` show the same
-  day against the *daily* average for scale comparison.
+- `/api/greed` → `score` and `label` come from CoinGecko's Fear & Greed Index
+  (`/global`), with `sentiment` and a 7-day `history` from
+  `/global/fear_and_greed_chart?days=7`. There is no volume formula of our own.
 
 Every response carries `meta: { cached, age_seconds, served_at }` and the headers
 `X-Cache: HIT|MISS|STALE`, `X-Cache-Age`. Cache is 60s per endpoint, including
-`/api/health`; "live" means polling cached data, not real-time ticks. If CoinGecko
+`/api/health`; `/api/rwas` refreshes hourly and `/api/tokens/multi` is not
+cached. "Live" means polling cached data, not real-time ticks. If CoinGecko
 fails and a recent entry exists, the last good payload is served marked
 `"stale": true`.
 

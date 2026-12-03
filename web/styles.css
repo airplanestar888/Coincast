@@ -858,6 +858,10 @@ canvas#ohlc-canvas {
   opacity: 0.7;
 }
 
+.weather-source a {
+  color: inherit;
+}
+
 @keyframes weatherDrift {
   from { transform: translateX(-6px); }
   to { transform: translateX(12px); }

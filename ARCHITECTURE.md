@@ -1,76 +1,107 @@
-# COINCAST — Arsitektur & Kontrak Kerja
+# COINCAST — Architecture
 
-Panduan: `PROJECT.md` (catatan project). File ini: cara kita bangun + cara kerja dibagi 3.
+How the app is put together and how the frontend and backend talk to each other.
+Project notes live in `PROJECT.md`; setup and judge-facing docs live in `README.md`.
 
 ## Stack
 
-- **Frontend:** HTML/CSS/JS statis (tanpa framework berat), gaya iOS premium, smooth. Folder `web/`.
-- **Backend:** Node.js + Express, satu server kecil sebagai proxy ke CoinGecko. Folder `server/`.
-- **Kenapa ada backend:** API key CoinGecko TIDAK BOLEH ada di kode front-end. Front-end hanya memanggil proxy kita (`/api/...`), key hanya hidup di server (`.env`).
-- **Jalanin lokal:** `npm install && npm start` (server serve frontend + API di satu port).
-- **Deploy:** VPS tsb-mail (node, port menyusul — XENO pakai 8137, COINCAST pakai port lain).
+- **Frontend** — static HTML/CSS/JS in `web/`. No framework, iOS-style layout.
+- **Backend** — Node.js + Express in `server/`. It serves `web/` and the `/api/*`
+  proxy on the same origin.
+- **Why a backend exists** — the CoinGecko API key must never reach the browser.
+  The frontend calls only `/api/...`; the key is read from `COINGECKO_API_KEY` in
+  the server environment.
+- **Run locally** — `cd server && npm install && npm start` serves the UI and API
+  at `http://localhost:8140`.
+- **Deploy** — one origin behind nginx with TLS; see `DEPLOY-NGINX.md`.
 
-## Struktur repo
+## Repo structure
 
 ```
 COINCAST/
-├── web/                  # FRONTEND — milik elon
+├── web/                  # frontend — HTML, CSS, JS
 │   ├── index.html
 │   ├── app.js
 │   └── styles.css
-├── server/               # BACKEND — milik Hermes VPS
-│   ├── server.js         # Express: serve web/ + route /api/*
-│   ├── coingecko.js      # semua panggilan CoinGecko API
-│   ├── cache.js          # cache server-side 60 detik per endpoint
-│   └── package.json
-├── .env.example          # COINGECKO_API_KEY= (tanpa key asli)
-├── .gitignore            # .env, node_modules
-├── PROJECT.md            # catatan project (sudah ada)
-├── ARCHITECTURE.md       # file ini
-└── README.md             # wajib buat juri (dibuat belakangan, pas submit)
+├── server/               # backend — Express proxy
+│   ├── server.js         # routes, cache wrapper, static web/
+│   ├── coingecko.js      # CoinGecko calls + response shaping + signal math
+│   ├── cache.js          # TTL cache with stale-if-error
+│   └── scripts/smoke.js  # live endpoint checks (npm run smoke)
+├── docs/screenshots/     # README images
+├── .env.example          # key placeholder, no real key
+├── README.md             # setup, API mapping, screenshots
+├── PROJECT.md            # product notes
+├── ARCHITECTURE.md       # this file
+└── DEPLOY-NGINX.md       # deploy runbook
 ```
 
-## Kontrak API (proxy) — frontend ↔ backend
+## API contract
 
-Frontend HANYA memanggil endpoint ini (jangan panggil CoinGecko langsung):
+The frontend only calls these endpoints. CoinGecko is never called from the
+browser.
 
-| Proxy endpoint | CoinGecko di baliknya | Data |
+| Proxy endpoint | CoinGecko behind it | Notes |
 |---|---|---|
-| `GET /api/portfolio?address=<wallet>` | `GET /onchain/wallets/{address}/balances` | total_value_usd, holdings (token, balance, price_usd, value_usd, h24 change). Hanya token fungible — NFT holdings TIDAK ikut. |
-| `GET /api/volume` | `GET /coins/markets?category=solana-ecosystem&order=volume_desc` + `GET /coins/categories` | volume 24h per token + total volume ekosistem. Catatan: kategori ikut menghitung USDT/USDC/LINK, bukan volume murni Solana-native. |
-| `GET /api/gems` | `GET /onchain/networks/solana/new_pools` (+ `GET /onchain/pools/megafilter` kalau perlu) | pool baru 48 jam terakhir, filter `fdv_usd >= 1.000.000` (market_cap_usd sering null — FDV jadi proksi). |
-| `GET /api/nfts` | `GET /nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` | floor price, market cap, volume 24h, perubahan volume. Hanya koleksi terkurasi yang terdaftar. |
-| `GET /api/trends` | `GET /onchain/networks/solana/trending_pools` + `GET /coins/{id}/ohlc` | trending pools/token + OHLC buat sinyal tren. |
-| `GET /api/greed` | `GET /global` + `GET /global/fear_and_greed_chart?days=7` | skor CoinGecko Fear and Greed Index (0–100), label sentimen, dan riwayat 7 hari. Sumbernya index resmi CoinGecko, bukan rumus volume sendiri. |
-| `GET /api/health` | `GET /ping` | cek key + status API. |
+| `GET /api/portfolio?address=<wallet>` | `/onchain/wallets/{address}/balances?networks=solana` | Fungible SPL tokens only; NFT holdings are not returned upstream. |
+| `GET /api/pnl?address=<wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` | Realized / unrealized PnL, read-only. |
+| `GET /api/safety?address=<wallet>` | `/onchain/networks/solana/tokens/{address}/info` per top holding | Mint/freeze authority, honeypot, GT score. |
+| `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` | Batch logos/names, max 30 addresses, not cached. |
+| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info`, `/pools` | Pool-name fallback for very fresh tokens. |
+| `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` | 4h bars, about 7 days. |
+| `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` | Flattened address index; cached 1 hour. |
+| `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` | `native_volume_24h_usd` excludes stablecoins. |
+| `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` | Pools under 48h old, FDV ≥ $1M, wash-trade filters. |
+| `GET /api/nfts` | `/nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` | Curated collections only. |
+| `GET /api/nfts/:id` | `/nfts/{id}` | Single collection detail. |
+| `GET /api/greed` | `/global` + `/global/fear_and_greed_chart?days=7` | CoinGecko Fear & Greed Index; global, not Solana-only. |
+| `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` | Trend signals, never price forecasts. |
+| `GET /api/health` | `/ping` | Key + upstream + cache status. |
 
-Aturan proxy:
-- Key dibaca dari `process.env.COINGECKO_API_KEY` saja, header `x-cg-pro-api-key`, base `https://pro-api.coingecko.com/api/v3`.
-- Cache server-side 60 detik per endpoint (API-nya sendiri ber-cache 30–60 detik; "live" = polling, bukan tick real-time).
-- "Forecast" = sinyal tren dari data asli (momentum, volume, listing baru). BUKAN prediksi harga. Jangan pernah menampilkan angka prediksi seolah-olah ramalan.
-- Atribusi CoinGecko di UI di mana pun datanya tampil.
+`GET /api` returns the same list as JSON. Unknown `/api/*` paths return a JSON
+404.
 
-## Pembagian kerja (3 arah)
+## Proxy rules
 
-| Siapa | Bagian | Folder |
-|---|---|---|
-| **Boone** | Arsitektur + kontrak ini, repo, deploy, verifikasi, demo video + README submit | semua (review) |
-| **Elon (Hermes)** | Frontend — UI iOS premium, smooth, bahasa biasa tanpa jargon | `web/` |
-| **Hermes VPS** | Backend/proxy + integrasi CoinGecko + cache | `server/` |
+- Key comes from `process.env.COINGECKO_API_KEY` only; header
+  `x-cg-pro-api-key`; base `https://pro-api.coingecko.com/api/v3`.
+- Solana addresses are validated as 32–44 base58 characters before any upstream
+  call; NFT ids allow letters, digits and hyphens.
+- Cache: 60s per endpoint, keyed per wallet/token where relevant. `/api/rwas`
+  refreshes hourly; `/api/tokens/multi` is not cached.
+- Every response carries `meta: { cached, age_seconds, served_at }` and
+  `X-Cache: HIT|MISS|STALE`, `X-Cache-Age`.
+- On upstream failure, a recent good payload is served with `"stale": true`; if
+  there is nothing to serve, the client gets an honest error, never sample data.
+- "Live" means 60-second polling of cached data, not real-time ticks.
 
-Aturan main:
-- Jangan sentuh folder orang lain. Kalau butuh perubahan kontrak API, bilang ke Boone dulu.
-- Jangan commit `.env` atau key apa pun. `.env.example` saja.
-- Frontend dibangun dulu pakai data mock sesuai kontrak di atas (biar tidak nunggu backend). Backend diganti mock dengan data asli begitu endpoint jadi.
-- Bahasa UI: Indonesia, sederhana, tanpa jargon crypto.
+## Data honesty
 
-## Urutan kerja
+- Trend signals describe what already happened (pool 24h change and 30-minute
+  OHLC close-to-close change). They are labelled signals, never forecasts.
+- Gems use FDV because market cap is often null for unverified tokens, and pools
+  without real volume/liquidity are dropped.
+- Volume is reported both as the `solana-ecosystem` category total (which
+  includes USDT/USDC/LINK) and as native volume with stablecoins excluded.
+- Portfolio is read-only and covers fungible SPL tokens only.
+- Every number comes from CoinGecko or GeckoTerminal. Attribution is shown in
+  the UI, next to the data.
 
-1. Boone: repo + file ini + `.env.example` + `.gitignore` (SELESAI sebagian — repo masih menunggu dibuat user, lihat bawah).
-2. Elon: bangun `web/` pakai data mock.
-3. Hermes VPS: bangun `server/` + sambung ke CoinGecko (key sudah ada di `/home/it/muse/coincast/.env`).
-4. Boone: gabung, tes end-to-end di VPS, deploy, video demo, README, submit.
+## Frontend contract
 
-## Status repo
+- Talks only to `/api/...` and never sees an API key.
+- Polls every 60 seconds; panels keep their last snapshot while a refresh is in
+  flight.
+- Connection status lives in the notch: Initializing… / Connecting… / Live /
+  Offline.
+- If an endpoint fails, the panel shows an error card. There is no mock/sample
+  fallback.
+- Mobile-first column (430px) that stays usable on desktop.
 
-- Repo GitHub `airplanestar888/COINCAST` (publik) BELUM jadi — pembuatan via connector gagal 403 ("Resource not accessible by integration"). **User harus buat manual di github.com/new** (nama COINCAST, Public, centang "Add a README"), lalu kabari Boone. Setelah repo ada, Boone cek akses + push file.
+## Deploy
+
+The API and UI are served from one Node process. nginx terminates TLS and
+proxies to it (`127.0.0.1:8141` on the demo host). `DEPLOY-NGINX.md` has the
+server block and certbot steps. The process is currently started outside a
+service manager, so a reboot needs a manual restart; a systemd unit is the
+obvious next step.

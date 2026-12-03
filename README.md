@@ -18,10 +18,32 @@ which Solana NFT collections are heating up.
   volume and liquidity filters so wash-traded ghosts don't reach the UI.
 - **NFTs** — Solana collections ordered by 24h volume momentum, with detail
   views (floor, volume, owners, supply).
-- **Greed indicator** — today's Solana volume vs the monthly average, on a
-  0–100 scale (Fear → Extreme Greed).
+- **Market weather** — CoinGecko's Fear & Greed Index (0–100) shown as a
+  weather card: clear skies for greed, clouds for neutral, storms for fear.
 - **Trend signals** — momentum labels computed from pool 24h change and
   30-minute OHLC moves. These are **trend signals, not price predictions**.
+
+## Screenshots
+
+| Home — market weather | Market |
+| --- | --- |
+| ![Home](docs/screenshots/home-weather.png) | ![Market](docs/screenshots/market.png) |
+
+| Token detail | NFT collection |
+| --- | --- |
+| ![Token detail](docs/screenshots/token-detail.png) | ![NFT collection](docs/screenshots/nft-detail.png) |
+
+## Built from 1 December 2026
+
+Work in this repo started on 1 December 2026. The public git history begins
+with the initial import on 3 December; everything after that is committed on
+`main`. Built in this window:
+
+- Express proxy over CoinGecko with 14 endpoints and a 60s stale-if-error cache.
+- Solana wallet flow: balances, PnL, safety flags, and RWA detection.
+- Market weather from the CoinGecko Fear & Greed Index.
+- Market data: volume, new gems, NFT collections, trend signals, token charts.
+- Vanilla-JS iOS-style frontend, detail sheets, and the live smoke test.
 
 ## How the CoinGecko API is used
 
@@ -41,7 +63,7 @@ proxy so the API key never leaves the server; the frontend only calls `/api/...`
 | `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` |
 | `GET /api/nfts` | `/nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` |
 | `GET /api/nfts/:id` | `/nfts/{id}` |
-| `GET /api/greed` | `/coins/solana/market_chart?days=365&interval=daily` + `/coins/markets?ids=solana` |
+| `GET /api/greed` | `/global` + `/global/fear_and_greed_chart?days=7` |
 | `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` |
 | `GET /api/health` | `/ping` |
 
@@ -113,6 +135,11 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
   `solana-ecosystem` category, which includes USDT/USDC/LINK) and
   `native_volume_24h_usd` (stablecoins excluded).
 - Data: CoinGecko. Attribution is shown in the UI.
+
+## Attribution
+
+Price and market data provided by [CoinGecko](https://www.coingecko.com).
+On-chain data provided by [GeckoTerminal](https://www.geckoterminal.com).
 
 ## License
 
