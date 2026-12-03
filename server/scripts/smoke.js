@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Live smoke test: boots nothing, expects the server to be running.
+ *   npm start            (terminal 1)
+ *   npm run smoke        (terminal 2)
+ *
+ * Hits every documented endpoint, prints status + a small sample, and exits
+ * non-zero if any endpoint fails. A random-but-valid Solana address is used for
+ * /api/portfolio: it almost certainly holds nothing, which is a correct result.
+ */
+
+const crypto = require('node:crypto');
+
+const BASE = process.env.SMOKE_BASE_URL || `http://localhost:${process.env.PORT || 8140}`;
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function randomSolanaAddress() {
+  let out = '';
+  for (const byte of crypto.randomBytes(44)) out += BASE58[byte % BASE58.length];
+  return out;
+}
+
+const clip = (value, limit = 420) => {
+  const text = JSON.stringify(value);
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+};
+
+async function hit(label, path, check, expectedStatus = 200) {
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(BASE + path, { signal: AbortSignal.timeout(60_000) });
+    const body = await response.json().catch(() => null);
+    const ms = Date.now() - startedAt;
+    const statusOk = response.status === expectedStatus;
+    const problem = statusOk ? check?.(body) : `expected HTTP ${expectedStatus}, got ${response.status}`;
+    const status = problem ? 'FAIL' : 'PASS';
+    console.log(`\n${status} ${label} — GET ${path} → ${response.status} in ${ms}ms (cache: ${response.headers.get('x-cache') ?? '-'})`);
+    console.log(`  ${problem ? `problem: ${problem}` : `sample: ${clip(body?.sample ?? body)}`}`);
+    return !problem;
+  } catch (err) {
+    console.log(`\nFAIL ${label} — GET ${path} → ${err.message}`);
+    return false;
+  }
+}
+
+(async () => {
+  const address = randomSolanaAddress();
+  const nonEmpty = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+  console.log(`COINCAST smoke test against ${BASE}`);
+  console.log(`random wallet: ${address}`);
+
+  const results = [];
+  // Diisi oleh callback di bawah: dipakai untuk menguji token & NFT yang
+  // memang sedang tampil di layar, bukan id yang di-hardcode dan bisa hilang.
+  let lastGems = [];
+  let lastNftId = null;
+  results.push(await hit('health', '/api/health', (b) => {
+    if (b.ok !== true) return 'health.ok is not true';
+    b.sample = { ok: b.ok, gecko_says: b.gecko_says, latency_ms: b.latency_ms, has_api_key: b.has_api_key };
+    return null;
+  }));
+
+  results.push(await hit('portfolio (random wallet)', `/api/portfolio?address=${address}`, (b) => {
+    if (!Array.isArray(b.holdings)) return 'holdings is not an array';
+    if (typeof b.total_value_usd !== 'number') return 'total_value_usd is not a number';
+    b.sample = { address: b.address, total_value_usd: b.total_value_usd, holdings: b.holdings.length, meta: b.meta };
+    return null;
+  }));
+
+  results.push(await hit('portfolio (known funded wallet)', `/api/portfolio?address=${nonEmpty}`, (b) => {
+    if (!Array.isArray(b.holdings) || b.holdings.length === 0) return 'expected holdings for a funded wallet';
+    b.sample = { total_value_usd: b.total_value_usd, holdings: b.holdings.length, top: b.holdings[0] };
+    return null;
+  }));
+
+  results.push(await hit('volume', '/api/volume', (b) => {
+    if (!(b.total_volume_24h_usd > 0)) return 'total_volume_24h_usd missing';
+    b.sample = {
+      total_volume_24h_usd: b.total_volume_24h_usd,
+      native_volume_24h_usd: b.native_volume_24h_usd,
+      token_count: b.token_count,
+      top: b.tokens?.[0],
+    };
+    return null;
+  }));
+
+  results.push(await hit('gems', '/api/gems', (b) => {
+    if (!Array.isArray(b.gems)) return 'gems is not an array';
+    // Setiap kartu wajib punya age_hours (null boleh) dan name yang tidak kosong:
+    // field yang hilang itulah yang membuat frontend mencetak "undefined".
+    for (const gem of b.gems) {
+      if (!Object.prototype.hasOwnProperty.call(gem, 'age_hours')) return `gem ${gem.pool_address} has no age_hours key`;
+      if (typeof gem.name !== 'string' || !gem.name.trim()) return `gem ${gem.pool_address} has an empty name`;
+      if (gem.age_hours !== null && !Number.isFinite(gem.age_hours)) return `gem ${gem.pool_address} age_hours is not a number/null`;
+    }
+    b.sample = { count: b.count, pools_scanned: b.pools_scanned, first: b.gems[0] };
+    lastGems = b.gems;
+    return null;
+  }));
+
+  results.push(await hit('nfts', '/api/nfts', (b) => {
+    if (!Array.isArray(b.collections) || b.collections.length === 0) return 'no collections returned';
+    b.sample = { count: b.count, first: b.collections[0] };
+    lastNftId = b.collections[0].id;
+    return null;
+  }));
+
+  results.push(await hit('trends', '/api/trends', (b) => {
+    if (!Array.isArray(b.trending)) return 'trending is not an array';
+    if (!Array.isArray(b.signals)) return 'signals is not an array';
+    // Kartu sinyal: name + description selalu string terisi, tidak pernah null.
+    for (const card of [...b.signals, ...b.trending]) {
+      if (typeof card.name !== 'string' || !card.name.trim()) return `card ${card.pool_address} has an empty name`;
+      if (typeof card.description !== 'string' || !card.description.trim()) {
+        return `card ${card.pool_address} has an empty description`;
+      }
+    }
+    b.sample = { market: b.market, signals: b.signals.length, first_signal: b.signals[0], first_trending: b.trending[0] };
+    return null;
+  }));
+
+  results.push(await hit('greed', '/api/greed', (b) => {
+    if (!(b.today_volume_usd > 0)) return 'today_volume_usd missing';
+    if (!(b.avg_monthly_volume_usd > 0)) return 'avg_monthly_volume_usd missing';
+    if (typeof b.ratio !== 'number') return 'ratio is not a number';
+    if (!Number.isInteger(b.score) || b.score < 0 || b.score > 100) return `score out of range: ${b.score}`;
+    if (!['Fear', 'Cautious', 'Neutral', 'Greed', 'Very Greedy'].includes(b.label)) return `unknown label: ${b.label}`;
+    if (!b.updated_at) return 'updated_at missing';
+    b.sample = { ...b };
+    return null;
+  }));
+
+  // Token yang sudah terdaftar di CoinGecko (BONK) dan satu token dari kartu
+  // gems (sering belum terdaftar, jadi jalur GeckoTerminal yang diuji).
+  const unlisted = lastGems?.[0]?.base_token_address;
+  results.push(await hit('token (listed)', `/api/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`, (b) => {
+    const missing = ['address', 'name', 'symbol', 'logo', 'links', 'price_usd', 'fdv_usd', 'market_cap_usd', 'volume_24h_usd', 'pool_created_at', 'age_hours', 'holders']
+      .filter((key) => !Object.prototype.hasOwnProperty.call(b, key));
+    if (missing.length) return `missing keys: ${missing.join(', ')}`;
+    b.sample = { ...b };
+    return null;
+  }));
+
+  if (unlisted) {
+    results.push(await hit('token (from gems)', `/api/token/${unlisted}`, (b) => {
+      if (!b.name && !b.symbol) return 'no name and no symbol';
+      if (b.holders !== null && !Number.isFinite(b.holders)) return 'holders is neither a number nor null';
+      b.sample = { ...b };
+      return null;
+    }));
+  }
+
+  results.push(await hit('nft detail', `/api/nfts/${lastNftId}`, (b) => {
+    const missing = ['id', 'name', 'symbol', 'image', 'creator', 'floor_price_usd', 'floor_price_native', 'volume_24h_usd', 'market_cap_usd', 'total_supply', 'owners']
+      .filter((key) => !Object.prototype.hasOwnProperty.call(b, key));
+    if (missing.length) return `missing keys: ${missing.join(', ')}`;
+    b.sample = { ...b };
+    return null;
+  }));
+
+  results.push(await hit('bad address → 400', '/api/portfolio?address=not-a-wallet', (b) => {
+    if (b?.error?.code !== 'INVALID_ADDRESS') return `expected INVALID_ADDRESS, got ${clip(b, 120)}`;
+    b.sample = b.error;
+    return null;
+  }, 400));
+
+  const passed = results.filter(Boolean).length;
+  console.log(`\n${passed}/${results.length} checks passed`);
+  process.exit(passed === results.length ? 0 : 1);
+})();

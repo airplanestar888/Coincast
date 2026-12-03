@@ -1,0 +1,276 @@
+'use strict';
+
+/**
+ * COINCAST backend: one small Express proxy in front of CoinGecko.
+ *
+ * The CoinGecko key never leaves this process, so `web/` can be served from the
+ * same origin and call `/api/...` — no key, no CORS, no secret in the browser.
+ *
+ *   GET /api/portfolio?address=<solana wallet>
+ *   GET /api/volume
+ *   GET /api/gems
+ *   GET /api/nfts
+ *   GET /api/nfts/:id
+ *   GET /api/trends
+ *   GET /api/greed
+ *   GET /api/token/:address
+ *   GET /api/health
+ *
+ * Every data endpoint is cached for 60s (CACHE_TTL_MS), so six tabs polling
+ * every few seconds still cost at most one CoinGecko call per minute each.
+ */
+
+const path = require('node:path');
+const fs = require('node:fs');
+const express = require('express');
+
+// Root .env first (shared with the repo), then server/.env for local overrides.
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+
+const cacheLib = require('./cache');
+const cg = require('./coingecko');
+
+const PORT = Number(process.env.PORT) || 8140;
+const HOST = process.env.HOST || '0.0.0.0';
+const WEB_DIR = path.join(__dirname, '..', 'web');
+const STALE_IF_ERROR_MS = 10 * 60_000;
+const MAX_BODY = '8kb';
+
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+// CoinGecko NFT ids are slugs: lowercase letters, digits and hyphens.
+const NFT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,119}$/;
+
+const cache = new cacheLib.TTLCache();
+
+/**
+ * Wraps an endpoint with cache + honest cache headers.
+ * Fresh hit → served from memory. Upstream error with a recent entry → serve it
+ * stale and say so, rather than showing the user a blank screen.
+ */
+function cached(key, ttlMs, load) {
+  return async (req, res, next) => {
+    const now = Date.now();
+    const hit = cache.get(key, now);
+
+    if (hit) {
+      res.set('X-Cache', 'HIT');
+      res.set('X-Cache-Age', String(Math.round(hit.ageMs / 1000)));
+      res.set('Cache-Control', `public, max-age=${Math.max(0, Math.round((ttlMs - hit.ageMs) / 1000))}`);
+      res.json({ ...hit.value, meta: { cached: true, age_seconds: Math.round(hit.ageMs / 1000), served_at: new Date(now).toISOString() } });
+      return;
+    }
+
+    try {
+      const data = await load(req);
+      cache.set(key, data, ttlMs, now);
+      res.set('X-Cache', 'MISS');
+      res.set('X-Cache-Age', '0');
+      res.set('Cache-Control', `public, max-age=${Math.round(ttlMs / 1000)}`);
+      res.json({ ...data, meta: { cached: false, age_seconds: 0, served_at: new Date(now).toISOString() } });
+    } catch (err) {
+      const stale = cache.getStale(key, STALE_IF_ERROR_MS, now);
+      if (stale) {
+        const ageSeconds = Math.round(stale.ageMs / 1000);
+        res.set('X-Cache', 'STALE');
+        res.set('X-Cache-Age', String(ageSeconds));
+        res.set('Cache-Control', 'no-cache');
+        res.json({
+          ...stale.value,
+          meta: { cached: true, stale: true, age_seconds: ageSeconds, served_at: new Date(now).toISOString(), upstream_error: err.message },
+        });
+        return;
+      }
+      // Express 4 does not catch rejected promises: forward to the error handler.
+      next(err);
+    }
+  };
+}
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: MAX_BODY }));
+
+// Read-only public data: letting another origin (a preview deploy) fetch it is
+// harmless and keeps the frontend deployable separately from this proxy.
+app.use('/api', (req, res, next) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Access-Control-Allow-Methods', 'GET,OPTIONS');
+  res.set('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
+/* ------------------------------ API routes ------------------------------ */
+
+app.get('/api', (req, res) => {
+  res.json({
+    name: 'COINCAST API',
+    attribution: 'Data by CoinGecko — https://www.coingecko.com',
+    endpoints: {
+      '/api/portfolio?address=<solana wallet>': 'Balances for a Solana wallet (read-only)',
+      '/api/volume': '24h Solana ecosystem trading volume + top tokens',
+      '/api/gems': 'New Solana pools (<48h) with FDV >= $1M',
+      '/api/nfts': 'Solana NFT collections ordered by 24h volume momentum',
+      '/api/nfts/:id': 'Metadata for one CoinGecko NFT collection',
+      '/api/trends': 'Trending pools + OHLC-based trend signals (not price predictions)',
+      '/api/greed': 'Volume-based Solana greed score (0-100)',
+      '/api/token/:address': 'Metadata + market data for one Solana token contract',
+      '/api/pnl?address=<solana wallet>': 'Realized/unrealized PnL for a wallet (read-only)',
+      '/api/safety?address=<solana wallet>': 'Red-flag check of a wallet top holdings (read-only)',
+      '/api/rwas': 'Tokenized RWA issuers flattened into a Solana address index',
+      '/api/tokens/multi?addresses=<csv>': 'Batch token metadata (logos, names) for up to 30 Solana addresses',
+      '/api/token/:address/chart': 'Per-token OHLCV candles (4h bars, ~7 days) from the most liquid pool',
+      '/api/health': 'Key + upstream status',
+    },
+    cache_ttl_seconds: Math.round(cacheLib.DEFAULT_TTL_MS / 1000),
+  });
+});
+
+app.get('/api/health', cached('health', cacheLib.DEFAULT_TTL_MS, () => cg.getHealth(cache.stats())));
+
+app.get('/api/portfolio', (req, res, next) => {
+  const address = String(req.query.address ?? '').trim();
+  if (!address) {
+    return res.status(400).json({
+      error: { code: 'MISSING_ADDRESS', message: 'Provide ?address=<solana wallet address>.' },
+    });
+  }
+  if (!SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Solana address must be 32–44 base58 characters.' },
+    });
+  }
+  return cached(`portfolio:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getPortfolio(address))(req, res, next);
+});
+
+app.get('/api/volume', cached('volume', cacheLib.DEFAULT_TTL_MS, () => cg.getVolume()));
+app.get('/api/gems', cached('gems', cacheLib.DEFAULT_TTL_MS, () => cg.getGems()));
+app.get('/api/nfts', cached('nfts', cacheLib.DEFAULT_TTL_MS, () => cg.getNfts()));
+app.get('/api/trends', cached('trends', cacheLib.DEFAULT_TTL_MS, () => cg.getTrends()));
+app.get('/api/greed', cached('greed', cacheLib.DEFAULT_TTL_MS, () => cg.getGreed()));
+
+app.get('/api/nfts/:id', (req, res, next) => {
+  const id = String(req.params.id ?? '').trim();
+  if (!NFT_ID.test(id)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_NFT_ID', message: 'NFT id may only contain letters, digits and hyphens.' },
+    });
+  }
+  return cached(`nft:${id}`, cacheLib.DEFAULT_TTL_MS, () => cg.getNft(id))(req, res, next);
+});
+
+app.get('/api/token/:address', (req, res, next) => {
+  const address = String(req.params.address ?? '').trim();
+  if (!SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Solana address must be 32–44 base58 characters.' },
+    });
+  }
+  return cached(`token:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getToken(address))(req, res, next);
+});
+
+app.get('/api/pnl', (req, res, next) => {
+  const address = String(req.query.address ?? '').trim();
+  if (!address || !SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Solana address must be 32–44 base58 characters.' },
+    });
+  }
+  return cached(`pnl:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getPnl(address))(req, res, next);
+});
+
+app.get('/api/safety', (req, res, next) => {
+  const address = String(req.query.address ?? '').trim();
+  if (!address || !SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Solana address must be 32–44 base58 characters.' },
+    });
+  }
+  return cached(`safety:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getSafety(address))(req, res, next);
+});
+
+// RWA index is heavy (tens of issuer calls) but changes rarely: refresh hourly.
+app.get('/api/rwas', cached('rwas', 3_600_000, () => cg.getRwas()));
+
+app.get('/api/tokens/multi', async (req, res, next) => {
+  const raw = String(req.query.addresses ?? '').trim();
+  const addresses = raw.split(',').map((a) => a.trim()).filter(Boolean).slice(0, 30);
+  if (!addresses.length || addresses.some((a) => !SOLANA_ADDRESS.test(a))) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Provide ?addresses=<comma-separated Solana addresses> (32–44 base58 characters each).' },
+    });
+  }
+  try {
+    const data = await cg.getTokensMulti(addresses);
+    res.json({ ...data, meta: { cached: false, served_at: new Date().toISOString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/token/:address/chart', (req, res, next) => {
+  const address = String(req.params.address ?? '').trim();
+  if (!SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Solana address must be 32–44 base58 characters.' },
+    });
+  }
+  return cached(`token-chart:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getTokenChart(address))(req, res, next);
+});
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: { code: 'NOT_FOUND', message: `Endpoint ${req.originalUrl} does not exist. Check GET /api.` } });
+});
+
+/* --------------------------- Static frontend ---------------------------- */
+
+const hasWeb = fs.existsSync(path.join(WEB_DIR, 'index.html'));
+if (hasWeb) {
+  app.use(express.static(WEB_DIR, { extensions: ['html'] }));
+  // Client-side routes fall back to index.html, API routes never do.
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(WEB_DIR, 'index.html'));
+  });
+} else {
+  app.get('/', (req, res) => {
+    res.type('text/plain').send(
+      'COINCAST backend jalan. Folder web/ belum ada — endpoint: GET /api\n',
+    );
+  });
+}
+
+/* ------------------------------- Errors --------------------------------- */
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 500;
+  // err.message from coingecko.js never contains the API key.
+  console.error(`[api] ${req.method} ${req.originalUrl} -> ${status}: ${err.message}`);
+  res.status(status).json({
+    error: {
+      code: status === 429 ? 'RATE_LIMITED' : status === 404 ? 'NOT_FOUND' : 'UPSTREAM_ERROR',
+      message: status >= 500 ? 'CoinGecko data is temporarily unavailable. Please try again shortly.' : err.message,
+      detail: process.env.NODE_ENV === 'production' ? undefined : err.message,
+    },
+  });
+});
+
+/* -------------------------------- Boot ---------------------------------- */
+
+function boot() {
+  const keyPresent = Boolean(process.env.COINGECKO_API_KEY);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`COINCAST backend listening on http://localhost:${PORT}`);
+    console.log(`  CoinGecko key: ${keyPresent ? 'loaded from environment' : 'MISSING — set COINGECKO_API_KEY in .env'}`);
+    console.log(`  Frontend: ${hasWeb ? WEB_DIR : 'web/ not found yet (API only)'}`);
+    console.log(`  Cache: ${Math.round(cacheLib.DEFAULT_TTL_MS / 1000)}s per endpoint`);
+  });
+  server.requestTimeout = 30_000;
+  return server;
+}
+
+if (require.main === module) boot();
+
+module.exports = { app, boot, cache };

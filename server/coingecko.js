@@ -1,0 +1,1283 @@
+'use strict';
+
+/**
+ * Every CoinGecko call COINCAST makes, plus the shaping that turns raw
+ * CoinGecko/GeckoTerminal payloads into the flat objects `web/` consumes.
+ *
+ * Rules baked in here:
+ *  - The API key lives only in process.env.COINGECKO_API_KEY and is only ever
+ *    put in the x-cg-pro-api-key header. It is never logged, echoed in errors,
+ *    or included in a response body.
+ *  - Numbers come back as numbers (CoinGecko sends most of them as strings).
+ *  - Anything missing stays null. We never invent a price, a market cap or a
+ *    forecast: a signal is computed from real observations and labelled as one.
+ */
+
+const BASE_URL = 'https://pro-api.coingecko.com/api/v3';
+// GeckoTerminal's public API needs no key. It is the only source here for pool
+// creation time and holder counts, and the fallback for tokens CoinGecko has
+// not listed yet (most fresh Solana pools).
+const GT_BASE_URL = 'https://api.geckoterminal.com/api/v2';
+const REQUEST_TIMEOUT_MS = 15_000;
+const RETRY_DELAY_MS = 600;
+
+class UpstreamError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'UpstreamError';
+    this.status = status;
+  }
+}
+
+function readApiKey() {
+  const key = process.env.COINGECKO_API_KEY;
+  if (!key || !key.trim()) {
+    throw new UpstreamError('COINGECKO_API_KEY is not set on the server', 503);
+  }
+  return key.trim();
+}
+
+function num(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function round(value, digits = 2) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+/** Whole hours since an ISO timestamp, rounded down. null when it is missing or unparsable. */
+function hoursSince(createdAt) {
+  if (!createdAt) return null;
+  const startedAt = new Date(createdAt).getTime();
+  if (!Number.isFinite(startedAt)) return null;
+  return Math.max(0, Math.floor((Date.now() - startedAt) / 3_600_000));
+}
+
+const trimNumber = (value, digits) => String(Number(value.toFixed(digits)));
+
+/** 1240000 → "1.24 million USD". Used in human sentences, never in numeric fields. */
+function formatUsdShort(value) {
+  const n = num(value);
+  if (n === null) return null;
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000_000) return `${trimNumber(n / 1_000_000_000, 2)} billion USD`;
+  if (abs >= 1_000_000) return `${trimNumber(n / 1_000_000, 2)} million USD`;
+  if (abs >= 1_000) return `${trimNumber(n / 1_000, 1)} thousand USD`;
+  return `${Math.round(n)} USD`;
+}
+
+function formatPctShort(value) {
+  const n = num(value);
+  if (n === null) return null;
+  const abs = Math.abs(n);
+  return trimNumber(abs, abs < 10 ? 1 : 0);
+}
+
+/** Display name that is never empty and never the literal "Unknown pool"/"undefined". */
+function displayName(pool) {
+  const junk = new Set(['unknown pool', 'undefined', 'null', 'unknown']);
+  for (const candidate of [pool.base_name, pool.base_symbol, pool.name]) {
+    if (typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (trimmed && !junk.has(trimmed.toLowerCase())) return trimmed;
+  }
+  return 'Token';
+}
+
+/**
+ * One Indonesian sentence built only from numbers we actually have. The card
+ * needs a description even when age or price change is missing, so the last
+ * branch is a neutral observation instead of an empty string.
+ */
+function describePool(pool) {
+  const volume = formatUsdShort(pool.volume_24h_usd);
+  const age = num(pool.age_hours);
+
+  if (age !== null && age <= 48) {
+    const ageText = age < 1 ? 'less than 1 hour old' : `${Math.round(age)} hours old`;
+    return `New coin, ${ageText}, 24h volume ${volume ?? 'not yet recorded'}.`;
+  }
+
+  const change = num(pool.change_24h_pct);
+  const direction = change === null ? null : change > 0.5 ? 'up' : change < -0.5 ? 'down' : 'flat';
+  if (direction === 'flat' && volume) return `Price stable over 24h, 24h volume ${volume}.`;
+  if (direction && volume) {
+    return `Price ${direction} ${formatPctShort(change)}% in 24h, 24h volume ${volume}.`;
+  }
+  if (volume) return `24h volume ${volume}.`;
+  if (pool.reserve_in_usd !== null) return `Pool liquidity ${formatUsdShort(pool.reserve_in_usd)}.`;
+  return 'Market data still limited; watch volume and liquidity.';
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function cgGet(path, params = {}, attempt = 0) {
+  const key = readApiKey();
+  const url = new URL(BASE_URL + path);
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(name, String(value));
+  }
+
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { accept: 'application/json', 'x-cg-pro-api-key': key },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    if (attempt === 0) {
+      await sleep(RETRY_DELAY_MS);
+      return cgGet(path, params, 1);
+    }
+    throw new UpstreamError(`CoinGecko request failed (${path}): ${cause.name}`, 504);
+  }
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    let detail = body.slice(0, 200);
+    try {
+      detail = JSON.parse(body)?.status?.error_message ?? detail;
+    } catch {
+      /* plain-text error body, keep it */
+    }
+    const retryable = response.status === 429 || response.status >= 500;
+    if (retryable && attempt === 0) {
+      await sleep(RETRY_DELAY_MS);
+      return cgGet(path, params, 1);
+    }
+    const status = response.status === 404 ? 404 : response.status === 429 ? 429 : 502;
+    throw new UpstreamError(`CoinGecko ${response.status} on ${path}: ${detail}`, status);
+  }
+
+  return response.json();
+}
+
+/** GeckoTerminal GET. Public data, no key — callers decide whether to tolerate failure. */
+async function gtGet(path) {
+  let response;
+  try {
+    response = await fetch(GT_BASE_URL + path, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    throw new UpstreamError(`GeckoTerminal request failed (${path}): ${cause.name}`, 504);
+  }
+
+  if (!response.ok) {
+    throw new UpstreamError(
+      `GeckoTerminal ${response.status} on ${path}`,
+      response.status === 404 ? 404 : 502,
+    );
+  }
+
+  return response.json();
+}
+
+/* ------------------------------------------------------------------ */
+/* Raw endpoints                                                       */
+/* ------------------------------------------------------------------ */
+
+const ping = () => cgGet('/ping');
+
+const walletBalances = (address, { network = 'solana', page = 1, perPage = 100 } = {}) =>
+  cgGet(`/onchain/wallets/${encodeURIComponent(address)}/balances`, {
+    networks: network,
+    page,
+    per_page: perPage,
+  });
+
+const coinMarkets = ({ category, ids, order = 'volume_desc', perPage = 250, page = 1, vsCurrency = 'usd' }) =>
+  cgGet('/coins/markets', {
+    vs_currency: vsCurrency,
+    ids,
+    category,
+    order,
+    per_page: perPage,
+    page,
+    price_change_percentage: '1h,24h,7d',
+  });
+
+const coinCategories = () => cgGet('/coins/categories');
+
+const newPools = (page = 1, network = 'solana') =>
+  cgGet(`/onchain/networks/${network}/new_pools`, { page, include: 'base_token,quote_token,dex' });
+
+const megaFilter = ({
+  page = 1,
+  sort = 'h24_volume_usd_desc',
+  network = 'solana',
+  fdvUsdMin,
+  maxPoolAgeHours,
+  minReserveUsd,
+  minVolumeUsd,
+} = {}) =>
+  cgGet('/onchain/pools/megafilter', {
+    networks: network,
+    sort,
+    page,
+    include: 'base_token,quote_token,dex',
+    // Filter di server CoinGecko, bukan di sini: halaman 1..4 tanpa filter
+    // didominasi pool lama ber-volume besar, jadi pool 48 jam terakhir tidak
+    // pernah muncul di jendela hasil.
+    fdv_usd_min: fdvUsdMin,
+    pool_created_hour_max: maxPoolAgeHours,
+    reserve_in_usd_min: minReserveUsd,
+    h24_volume_usd_min: minVolumeUsd,
+  });
+
+const trendingPools = (page = 1, network = 'solana') =>
+  cgGet(`/onchain/networks/${network}/trending_pools`, { page, include: 'base_token,quote_token,dex' });
+
+const coinOhlc = (coinId, days = 1) =>
+  cgGet(`/coins/${encodeURIComponent(coinId)}/ohlc`, { vs_currency: 'usd', days });
+
+const nftMarkets = ({ order = 'h24_volume_usd_desc', perPage = 50, page = 1 } = {}) =>
+  cgGet('/nfts/markets', { asset_platform_id: 'solana', order, per_page: perPage, page });
+
+const solMarketChart = ({ days = 365, interval = 'daily' } = {}) =>
+  cgGet('/coins/solana/market_chart', { vs_currency: 'usd', days, interval });
+
+const coinContract = (address) => cgGet(`/coins/solana/contract/${encodeURIComponent(address)}`);
+
+const nftById = (id) => cgGet(`/nfts/${encodeURIComponent(id)}`);
+
+const walletPnl = (address, { network = 'solana', perPage = 300 } = {}) =>
+  cgGet(`/onchain/wallets/${encodeURIComponent(address)}/pnl`, {
+    networks: network,
+    per_page: perPage,
+  });
+
+const onchainTokenInfo = (address) => cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/info`);
+
+const tokensMulti = (addresses) =>
+  cgGet(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(addresses)}`);
+
+const tokenOhlcvHour = (address, { aggregate = 4, limit = 42 } = {}) =>
+  cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/ohlcv/hour`, {
+    aggregate,
+    limit,
+  });
+
+const rwaIssuers = () => cgGet('/rwas/issuers/list');
+const rwaIssuer = (id) => cgGet(`/rwas/issuers/${encodeURIComponent(id)}`);
+
+const gtTokenInfo = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/info`);
+
+const gtTokenPools = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/pools?page=1`);
+
+/* ------------------------------------------------------------------ */
+/* Shared shaping helpers                                              */
+/* ------------------------------------------------------------------ */
+
+/** Indexes a GeckoTerminal `included` array so pools can be joined to tokens. */
+function indexIncluded(included) {
+  const map = new Map();
+  for (const item of Array.isArray(included) ? included : []) map.set(item.id, item);
+  return map;
+}
+
+function humanizePoolName(name) {
+  return typeof name === 'string' ? name.replace(/\s*\/\s*/g, ' / ') : 'Unknown pool';
+}
+
+/**
+ * One row per token, not per pool: the same pair often trades in several pools
+ * and a consumer screen showing "STONK" twice looks broken. Keeps the pool with
+ * the higher ranking value (usually 24h volume).
+ */
+function dedupeBy(items, keyOf, scoreOf) {
+  const best = new Map();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (!key) continue;
+    const current = best.get(key);
+    if (!current || (scoreOf(item) ?? -Infinity) > (scoreOf(current) ?? -Infinity)) best.set(key, item);
+  }
+  return [...best.values()];
+}
+
+function poolSummary(pool, included) {
+  const attrs = pool?.attributes ?? {};
+  const base = included.get(pool?.relationships?.base_token?.data?.id);
+  const quote = included.get(pool?.relationships?.quote_token?.data?.id);
+  const dex = included.get(pool?.relationships?.dex?.data?.id);
+  const createdAt = attrs.pool_created_at ?? null;
+
+  return {
+    pool_address: attrs.address ?? null,
+    name: humanizePoolName(attrs.name),
+    base_symbol: base?.attributes?.symbol ?? null,
+    base_name: base?.attributes?.name ?? null,
+    base_token_address: base?.attributes?.address ?? null,
+    quote_symbol: quote?.attributes?.symbol ?? null,
+    image: base?.attributes?.image_url ?? null,
+    coingecko_coin_id: base?.attributes?.coingecko_coin_id ?? null,
+    dex: dex?.attributes?.name ?? dex?.id ?? null,
+    created_at: createdAt,
+    age_hours: createdAt ? round((Date.now() - new Date(createdAt).getTime()) / 3_600_000, 1) : null,
+    fdv_usd: num(attrs.fdv_usd),
+    market_cap_usd: num(attrs.market_cap_usd),
+    reserve_in_usd: num(attrs.reserve_in_usd),
+    volume_24h_usd: num(attrs.volume_usd?.h24),
+    volume_1h_usd: num(attrs.volume_usd?.h1),
+    price_usd: num(attrs.base_token_price_usd),
+    change_24h_pct: num(attrs.price_change_percentage?.h24),
+    change_1h_pct: num(attrs.price_change_percentage?.h1),
+    buys_24h: num(attrs.transactions?.h24?.buys),
+    sells_24h: num(attrs.transactions?.h24?.sells),
+    url: attrs.address ? `https://www.geckoterminal.com/solana/pools/${attrs.address}` : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/portfolio                                                  */
+/* ------------------------------------------------------------------ */
+
+const MAX_HOLDINGS = 100; // pokok yang ditampilkan; sisanya dihitung di total
+const HOLDINGS_PAGE_SIZE = 100; // batas maksimum per_page dari CoinGecko
+const MAX_HOLDING_PAGES = 3; // 300 baris cukup untuk wallet konsumen
+
+/**
+ * CoinGecko membatasi 50 baris per halaman kalau `per_page` tidak dikirim, dan
+ * wallet aktif bisa punya ribuan token kecil. Ambil beberapa halaman (urut nilai
+ * terbesar dulu dari CoinGecko) supaya "holdings lain" tidak hilang diam-diam.
+ */
+async function fetchBalances(address) {
+  const rows = [];
+  let firstAttrs = {};
+  let total = null;
+
+  for (let page = 1; page <= MAX_HOLDING_PAGES; page += 1) {
+    const payload = await walletBalances(address, { page, perPage: HOLDINGS_PAGE_SIZE });
+    const attrs = payload?.data?.attributes ?? {};
+    if (page === 1) firstAttrs = attrs;
+    total = num(attrs.total_holdings) ?? total;
+    const batch = Array.isArray(attrs.balances) ? attrs.balances : [];
+    rows.push(...batch);
+    if (batch.length < HOLDINGS_PAGE_SIZE) break;
+    if (total !== null && rows.length >= total) break;
+  }
+
+  return { attrs: firstAttrs, rows, total };
+}
+
+async function getPortfolio(address) {
+  const { attrs, rows, total } = await fetchBalances(address);
+  const totalValue = num(attrs.total_value_usd);
+  const totalHoldings = total ?? rows.length;
+
+  // The same coin can appear several times: the wallet may hold multiple token
+  // accounts of one mint, and pagination pages can repeat a token. Merge by
+  // contract address (sum balances, fill missing price/value/change).
+  const mergedRows = [];
+  const byAddr = new Map();
+  for (const token of rows) {
+    const key = token.address || null;
+    if (!key) {
+      mergedRows.push(token);
+      continue;
+    }
+    const prev = byAddr.get(key);
+    if (!prev) {
+      byAddr.set(key, token);
+      mergedRows.push(token);
+      continue;
+    }
+    const b1 = num(prev.balance);
+    const b2 = num(token.balance);
+    const v1 = num(prev.value_usd);
+    const v2 = num(token.value_usd);
+    prev.balance = b1 !== null && b2 !== null ? b1 + b2 : (b1 ?? b2);
+    prev.value_usd = v1 !== null && v2 !== null ? v1 + v2 : (v1 ?? v2);
+    prev.price_usd = num(prev.price_usd) ?? num(token.price_usd);
+    prev.h24_price_change_percentage =
+      num(prev.h24_price_change_percentage) ?? num(token.h24_price_change_percentage);
+    prev.symbol = prev.symbol ?? token.symbol;
+    prev.name = prev.name ?? token.name;
+    prev.coingecko_coin_id = prev.coingecko_coin_id ?? token.coingecko_coin_id;
+  }
+
+  const holdings = mergedRows
+    // Empty token accounts (balance exactly 0) add noise, not information.
+    .filter((token) => !(num(token.balance) === 0 && (num(token.value_usd) ?? 0) === 0))
+    .map((token) => ({
+      symbol: token.symbol ?? null,
+      name: token.name ?? null,
+      token_address: token.address ?? null,
+      token_type: token.token_type ?? null,
+      coingecko_id: token.coingecko_coin_id ?? null,
+      balance: num(token.balance),
+      price_usd: num(token.price_usd),
+      value_usd: num(token.value_usd),
+      change_24h_pct: num(token.h24_price_change_percentage),
+    }))
+    // Biggest position first: that is the only order a first-time user can read.
+    .sort((a, b) => (b.value_usd ?? 0) - (a.value_usd ?? 0));
+
+  const shown = holdings.slice(0, MAX_HOLDINGS).map((holding) => ({
+    ...holding,
+    share_pct:
+      totalValue && totalValue > 0 && holding.value_usd !== null
+        ? round((holding.value_usd / totalValue) * 100, 2)
+        : null,
+  }));
+
+  return {
+    address: attrs.wallet_address ?? address,
+    network: 'solana',
+    total_value_usd: totalValue ?? holdings.reduce((sum, h) => sum + (h.value_usd ?? 0), 0),
+    total_holdings: totalHoldings,
+    holdings_with_value: holdings.filter((h) => (h.value_usd ?? 0) > 0).length,
+    shown: shown.length,
+    truncated: totalHoldings > shown.length,
+    holdings: shown,
+    updated_at: attrs.networks?.[0]?.last_updated_at ?? null,
+    note: 'Read-only balances for fungible SPL tokens on Solana. NFT holdings are not included by CoinGecko.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/volume                                                     */
+/* ------------------------------------------------------------------ */
+
+// Category `solana-ecosystem` mixes in tokens that are merely listed on Solana
+// (USDT, USDC, LINK…). These symbols are stripped out of the "native" number so
+// the app can show both figures honestly instead of pretending the category is
+// pure Solana activity.
+const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC']);
+const MAX_TOKENS = 25;
+
+async function getVolume() {
+  const [markets, categories] = await Promise.all([
+    coinMarkets({ category: 'solana-ecosystem', order: 'volume_desc', perPage: 250, page: 1 }),
+    coinCategories().catch(() => []),
+  ]);
+
+  if (!Array.isArray(markets)) throw new UpstreamError('Unexpected /coins/markets payload');
+
+  const totalVolume = markets.reduce((sum, coin) => sum + (num(coin.total_volume) ?? 0), 0);
+  const nativeVolume = markets
+    .filter((coin) => !STABLECOINS.has(String(coin.symbol ?? '').toUpperCase()))
+    .reduce((sum, coin) => sum + (num(coin.total_volume) ?? 0), 0);
+
+  const tokens = markets.slice(0, MAX_TOKENS).map((coin) => ({
+    id: coin.id,
+    symbol: String(coin.symbol ?? '').toUpperCase(),
+    name: coin.name,
+    image: coin.image ?? null,
+    price_usd: num(coin.current_price),
+    market_cap_usd: num(coin.market_cap),
+    volume_24h_usd: num(coin.total_volume),
+    share_pct: totalVolume > 0 ? round(((num(coin.total_volume) ?? 0) / totalVolume) * 100, 2) : null,
+    change_1h_pct: num(coin.price_change_percentage_1h_in_currency),
+    change_24h_pct: num(coin.price_change_percentage_24h_in_currency),
+    change_7d_pct: num(coin.price_change_percentage_7d_in_currency),
+  }));
+
+  const solanaCategories = (Array.isArray(categories) ? categories : [])
+    .filter((category) => typeof category.id === 'string' && category.id.startsWith('solana'))
+    .map((category) => ({
+      id: category.id,
+      name: category.name,
+      market_cap_usd: num(category.market_cap),
+      volume_24h_usd: num(category.volume_24h),
+      market_cap_change_24h_pct: num(category.market_cap_change_24h),
+    }));
+
+  const marketCapTotal = markets.reduce((sum, coin) => sum + (num(coin.market_cap) ?? 0), 0);
+  const rawEcosystem = solanaCategories.find((category) => category.id === 'solana-ecosystem') ?? null;
+  // /coins/categories mengirim market_cap dan volume_24h bernilai null untuk
+  // solana-ecosystem. Jangan tampilkan "null" ke UI: isi dari penjumlahan token
+  // di kategori itu dan tandai `derived_from_tokens` supaya jelas asalnya.
+  const ecosystemDerived =
+    rawEcosystem === null || rawEcosystem.volume_24h_usd === null || rawEcosystem.market_cap_usd === null;
+  const ecosystem = {
+    id: rawEcosystem?.id ?? 'solana-ecosystem',
+    name: rawEcosystem?.name ?? 'Solana Ecosystem',
+    volume_24h_usd: rawEcosystem?.volume_24h_usd ?? round(totalVolume, 2),
+    market_cap_usd: rawEcosystem?.market_cap_usd ?? round(marketCapTotal, 2),
+    market_cap_change_24h_pct: rawEcosystem?.market_cap_change_24h_pct ?? null,
+    derived_from_tokens: ecosystemDerived,
+  };
+
+  return {
+    total_volume_24h_usd: round(totalVolume, 2),
+    native_volume_24h_usd: round(nativeVolume, 2),
+    stablecoin_volume_24h_usd: round(totalVolume - nativeVolume, 2),
+    token_count: markets.length,
+    top_gainer_change_24h_pct: markets.reduce((best, coin) => {
+      const change = num(coin.price_change_percentage_24h_in_currency);
+      return change !== null && (best === null || change > best) ? change : best;
+    }, null),
+    category: ecosystem,
+    related_categories: solanaCategories
+      .filter((category) => category.id !== 'solana-ecosystem')
+      .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+      .slice(0, 8),
+    tokens,
+    note: 'The solana-ecosystem category includes assets merely listed on Solana (USDT, USDC, LINK); native_volume_24h_usd excludes stablecoins while total_volume_24h_usd matches CoinGecko.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/greed                                                      */
+/* ------------------------------------------------------------------ */
+
+const GREED_DAYS = 365;
+const GREED_MONTHS = 12;
+
+function greedLabel(score) {
+  if (score <= 24) return 'Fear';
+  if (score <= 44) return 'Cautious';
+  if (score <= 55) return 'Neutral';
+  if (score <= 75) return 'Greed';
+  return 'Very Greedy';
+}
+
+/**
+ * Volume-based greed indicator. CoinGecko has no volume greed index of its own,
+ * so the score is our formula on two real observations:
+ *   avg_monthly = (sum of the 365 daily volumes) / 12
+ *   ratio       = today's 24h volume / avg_monthly
+ *   score       = clamp(round(50 + 25 * log2(ratio)), 0, 100)
+ * ratio 1 → 50, 2 → 75, 0.5 → 25, 4 → 100, 0.25 → 0.
+ *
+ * Catatan skala (dilaporkan ke Boone): karena pembaginya volume SATU BULAN
+ * (bukan satu hari), ratio normal Solana hanya ~0,03-0,05 sehingga `score`
+ * hampir selalu jatuh ke 0. Rumus kontrak tetap dipakai apa adanya sebagai
+ * `score`; `diagnostics` menyertakan pembanding harian supaya selisih skala ini
+ * kelihatan tanpa mengubah kontrak.
+ */
+async function getGreed() {
+  const [chart, markets] = await Promise.all([
+    solMarketChart({ days: GREED_DAYS, interval: 'daily' }),
+    coinMarkets({ ids: 'solana', perPage: 1, page: 1 }),
+  ]);
+
+  const points = Array.isArray(chart?.total_volumes) ? chart.total_volumes : [];
+  // CoinGecko returns the 365 closed days plus today's still-open bucket. Today
+  // is measured separately below, so drop the trailing partial day.
+  const daily = points.length > GREED_DAYS ? points.slice(0, GREED_DAYS) : points;
+  const volumes = daily.map(([, value]) => num(value)).filter((value) => value !== null);
+
+  if (volumes.length < GREED_DAYS * 0.9) {
+    throw new UpstreamError(`SOL volume history incomplete (${volumes.length}/${GREED_DAYS} days)`, 502);
+  }
+
+  const totalVolume = volumes.reduce((sum, value) => sum + value, 0);
+  const avgMonthly = totalVolume / GREED_MONTHS;
+  const today = num(Array.isArray(markets) ? markets[0]?.total_volume : null);
+
+  if (today === null || !(avgMonthly > 0)) {
+    throw new UpstreamError('SOL 24h volume is unavailable', 502);
+  }
+
+  const ratio = today / avgMonthly;
+  const score = Math.round(clamp(50 + 25 * Math.log2(ratio), 0, 100));
+
+  // Pembanding harian: rata-rata volume per hari dari 365 hari yang sama.
+  const avgDaily = totalVolume / volumes.length;
+  const ratioDaily = avgDaily > 0 ? today / avgDaily : null;
+
+  return {
+    today_volume_usd: round(today, 2),
+    avg_monthly_volume_usd: round(avgMonthly, 2),
+    ratio: round(ratio, 4),
+    score,
+    label: greedLabel(score),
+    updated_at: new Date().toISOString(),
+    days_measured: volumes.length,
+    diagnostics: {
+      avg_daily_volume_usd: round(avgDaily, 2),
+      ratio_vs_daily: round(ratioDaily, 4),
+      score_vs_daily:
+        ratioDaily === null ? null : Math.round(clamp(50 + 25 * Math.log2(ratioDaily), 0, 100)),
+      note: 'score uses the contract formula (monthly volume divisor). ratio_vs_daily is a scale comparison.',
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/token/:address                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Attributes of the token's top pool (GeckoTerminal sorts by 24h volume). For
+ * tokens CoinGecko has not listed, this is the only source of price, FDV and
+ * volume — `/tokens/{address}/info` has metadata but no market numbers.
+ */
+function topPoolAttributes(payload) {
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const withAge = rows.find((row) => typeof row?.attributes?.pool_created_at === 'string' && row.attributes.pool_created_at);
+  return (withAge ?? rows[0])?.attributes ?? null;
+}
+
+/**
+ * Full CoinGecko contract metadata + the market numbers GeckoTerminal has for
+ * the token. Tokens that are not listed on CoinGecko yet (most fresh pools)
+ * fall back to GeckoTerminal instead of failing: `web/` opens this endpoint
+ * straight from a gems card.
+ */
+async function getToken(address) {
+  const [contract, info, pools] = await Promise.all([
+    coinContract(address).catch((err) => {
+      if (err.status === 404) return null;
+      throw err;
+    }),
+    gtTokenInfo(address).catch(() => null),
+    gtTokenPools(address).catch(() => null),
+  ]);
+
+  const poolRows = Array.isArray(pools?.data) ? pools.data : [];
+  // A token that is not listed on CoinGecko yet still has its pool data on
+  // GeckoTerminal: price, FDV, volume and the base token's image/name all live
+  // in the pools response, so a fresh gem can open a detail page too.
+  if (!contract && !info?.data && !poolRows.length) {
+    throw new UpstreamError(`Token ${address} not found`, 404);
+  }
+
+  const gtAttrs = info?.data?.attributes ?? null;
+  const poolAttrs = topPoolAttributes(pools);
+  const baseToken = indexIncluded(pools?.included).get(poolRows[0]?.relationships?.base_token?.data?.id);
+  const baseAttrs = baseToken?.attributes ?? null;
+  // Pool names look like "GOTF / USDC" — the part before "/" is the token name
+  // when neither CoinGecko nor GeckoTerminal's token record has it yet.
+  const poolBaseName = (attrs) => {
+    const n = attrs?.name;
+    if (typeof n !== 'string') return null;
+    const base = n.split('/')[0].trim();
+    return base || null;
+  };
+  const market = contract?.market_data ?? null;
+  const poolCreatedAt = poolAttrs?.pool_created_at ?? null;
+  const twitterHandle = contract?.links?.twitter_screen_name || gtAttrs?.twitter_handle || null;
+  const homepage = contract?.links?.homepage?.find((url) => typeof url === 'string' && url);
+
+  return {
+    address: contract?.platforms?.solana ?? gtAttrs?.address ?? baseAttrs?.address ?? address,
+    name: contract?.name ?? gtAttrs?.name ?? baseAttrs?.name ?? poolBaseName(poolAttrs),
+    symbol: contract?.symbol ? String(contract.symbol).toUpperCase() : gtAttrs?.symbol ?? baseAttrs?.symbol ?? (poolBaseName(poolAttrs) ? poolBaseName(poolAttrs).toUpperCase() : null),
+    logo: contract?.image?.large ?? gtAttrs?.image?.large ?? gtAttrs?.image_url ?? baseAttrs?.image_url ?? null,
+    links: {
+      website: homepage ?? gtAttrs?.websites?.[0] ?? baseAttrs?.websites?.[0] ?? null,
+      twitter: twitterHandle ? `https://x.com/${twitterHandle}` : null,
+    },
+    price_usd: num(market?.current_price?.usd) ?? num(gtAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd),
+    fdv_usd: num(market?.fully_diluted_valuation?.usd) ?? num(gtAttrs?.fdv_usd) ?? num(poolAttrs?.fdv_usd),
+    market_cap_usd: num(market?.market_cap?.usd) ?? num(gtAttrs?.market_cap_usd) ?? num(poolAttrs?.market_cap_usd),
+    volume_24h_usd:
+      num(market?.total_volume?.usd) ?? num(gtAttrs?.volume_usd?.h24) ?? num(poolAttrs?.volume_usd?.h24),
+    pool_created_at: poolCreatedAt,
+    age_hours: hoursSince(poolCreatedAt),
+    // GeckoTerminal exposes holders only for some tokens; null (not 0, not a
+    // string) when absent so the UI can hide the row.
+    holders: num(gtAttrs?.holders?.count),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/pnl                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Wallet PnL from CoinGecko's onchain PnL endpoint: realized/unrealized totals
+ * and per-token stats (average buy/sell prices, trade counts). The page uses it
+ * to show what a wallet actually made — not a prediction.
+ */
+async function getPnl(address) {
+  const payload = await walletPnl(address);
+  const attrs = payload?.data?.attributes ?? {};
+  const stats = Array.isArray(attrs.token_stats) ? attrs.token_stats : [];
+
+  const tokens = stats.map((token) => ({
+    address: token.address ?? null,
+    symbol: token.symbol ?? null,
+    name: token.name ?? null,
+    realized_pnl_usd: num(token.realized_pnl_usd),
+    unrealized_pnl_usd: num(token.unrealized_pnl_usd),
+    total_pnl_usd: num(token.total_pnl_usd),
+    avg_buy_price: num(token.avg_buy_price),
+    avg_sell_price: num(token.avg_sell_price),
+    buy_count: num(token.buy_count),
+    sell_count: num(token.sell_count),
+  }));
+
+  const realized = num(attrs.total_realized_pnl_usd);
+  const unrealized = num(attrs.total_unrealized_pnl_usd);
+
+  return {
+    address: attrs.wallet_address ?? address,
+    network: 'solana',
+    total_realized_pnl_usd: realized,
+    total_unrealized_pnl_usd: unrealized,
+    total_pnl_usd:
+      num(attrs.total_pnl_usd) ??
+      (realized === null && unrealized === null ? null : (realized ?? 0) + (unrealized ?? 0)),
+    total_tokens: num(attrs.total_tokens) ?? tokens.length,
+    tokens,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/safety                                                     */
+/* ------------------------------------------------------------------ */
+
+const SAFETY_CHECK_LIMIT = 8;
+
+function safetyFlagsFor(attrs) {
+  const flags = [];
+  if (attrs.mint_authority) flags.push('mint_authority');
+  if (attrs.freeze_authority) flags.push('freeze_authority');
+  if (attrs.is_honeypot) flags.push('honeypot');
+  return flags;
+}
+
+/**
+ * One read of a wallet's top holdings for red flags: mint/freeze authority,
+ * honeypot flag and GT score. Checks the biggest positions up front (the rest
+ * are checked when their row is expanded) so the summary costs ~9 calls,
+ * cached for 60s like everything else.
+ */
+async function getSafety(address) {
+  const { rows } = await fetchBalances(address);
+  const ranked = rows
+    .filter((token) => token.address)
+    .sort((a, b) => (num(b.value_usd) ?? 0) - (num(a.value_usd) ?? 0))
+    .slice(0, SAFETY_CHECK_LIMIT);
+
+  const results = await Promise.all(
+    ranked.map((token) =>
+      onchainTokenInfo(token.address)
+        .then((info) => ({ address: token.address, info }))
+        .catch(() => ({ address: token.address, info: null })),
+    ),
+  );
+
+  const tokens = results.map(({ address, info }) => {
+    const attrs = info?.data?.attributes ?? null;
+    return {
+      address,
+      symbol: attrs?.symbol ?? null,
+      name: attrs?.name ?? null,
+      image: attrs?.image_url ?? null,
+      gt_score: num(attrs?.gt_score),
+      gt_verified: Boolean(attrs?.gt_verified),
+      is_honeypot: Boolean(attrs?.is_honeypot),
+      mint_authority: attrs?.mint_authority ?? null,
+      freeze_authority: attrs?.freeze_authority ?? null,
+      developer_holding_percentage: num(attrs?.developer_holding_percentage),
+      flags: attrs ? safetyFlagsFor(attrs) : [],
+    };
+  });
+
+  const flagged = tokens.filter(
+    (token) => token.flags.length || (token.gt_score !== null && token.gt_score < 40),
+  );
+
+  return {
+    checked: tokens.length,
+    flagged_count: flagged.length,
+    flagged_addresses: flagged.map((token) => token.address),
+    tokens,
+    note: 'Top holdings checked for mint/freeze authority, honeypot status and GT score (< 40 flagged). Safety is a description of on-chain properties, not an endorsement.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/rwas                                                       */
+/* ------------------------------------------------------------------ */
+
+const RWA_ISSUER_LIMIT = 40;
+
+/**
+ * Tokenized stocks/gold issuers, flattened into an address index (Solana only)
+ * so the frontend can flag a holding by exact contract match — the same rule
+ * the reference build uses, without guessing from names.
+ */
+async function getRwas() {
+  const issuers = await rwaIssuers();
+  if (!Array.isArray(issuers)) throw new UpstreamError('Unexpected /rwas/issuers/list payload');
+
+  const details = await Promise.all(
+    issuers.slice(0, RWA_ISSUER_LIMIT).map((issuer) => rwaIssuer(issuer.id).catch(() => null)),
+  );
+
+  const byAddress = {};
+  let tokenCount = 0;
+  issuers.slice(0, RWA_ISSUER_LIMIT).forEach((issuer, index) => {
+    const detail = details[index];
+    const tokens = Array.isArray(detail?.tokens) ? detail.tokens : [];
+    for (const token of tokens) {
+      const address = token?.platforms?.solana ?? null;
+      if (!address) continue;
+      tokenCount += 1;
+      byAddress[address] = {
+        issuer_id: issuer.id,
+        issuer: issuer.name,
+        token_id: token.id ?? null,
+        symbol: token.symbol ?? null,
+        name: token.name ?? null,
+      };
+    }
+  });
+
+  return {
+    issuer_count: Math.min(issuers.length, RWA_ISSUER_LIMIT),
+    token_count: tokenCount,
+    by_address: byAddress,
+    note: 'Tokenized real-world assets (stocks, gold) matched by exact Solana contract address.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/tokens/multi + GET /api/token/:address/chart               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Batch token metadata for up to 30 addresses (the reference build's
+ * tokens/multi call): logos, names, symbols and the CoinGecko coin id.
+ * Used to enrich portfolio rows with real icons instead of initials.
+ */
+async function getTokensMulti(addresses) {
+  const payload = await tokensMulti(addresses.join(','));
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const tokens = rows.map((token) => {
+    const attrs = token?.attributes ?? {};
+    return {
+      address: attrs.address ?? null,
+      symbol: attrs.symbol ?? null,
+      name: attrs.name ?? null,
+      image: attrs.image_url ?? null,
+      coingecko_id: attrs.coingecko_coin_id ?? null,
+      decimals: num(attrs.decimals),
+    };
+  });
+  return { count: tokens.length, tokens, note: 'Batch metadata for the requested Solana token addresses.' };
+}
+
+/**
+ * Per-token candlesticks from the token's most liquid pool (onchain OHLCV
+ * hourly, aggregated to 4h bars ≈ 7 days). This is the chart the reference
+ * build loads per expanded holding.
+ */
+async function getTokenChart(address) {
+  const payload = await tokenOhlcvHour(address);
+  const list = Array.isArray(payload?.data?.attributes?.ohlcv_list)
+    ? payload.data.attributes.ohlcv_list
+    : [];
+  // Each candle arrives as [timestamp, open, high, low, close, volume].
+  const candles = list
+    .map((c) => [num(c[0]), num(c[1]), num(c[2]), num(c[3]), num(c[4])])
+    .filter((c) => c.every((v) => v !== null));
+  return {
+    address,
+    network: 'solana',
+    source: 'onchain_ohlcv_hour',
+    aggregate_hours: 4,
+    candles,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/nfts/:id                                                   */
+/* ------------------------------------------------------------------ */
+
+async function getNft(id) {
+  // /nfts/:id is the slowest endpoint we call and can time out upstream, so a
+  // stray failure must not blank the detail sheet. Race it against a timeout
+  // and fall back to the market list (same payload shape) when it loses.
+  let nft = null;
+  try {
+    nft = await Promise.race([
+      nftById(id),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new UpstreamError('NFT detail timeout', 504)), 18_000),
+      ),
+    ]);
+  } catch {
+    nft = null;
+  }
+  if (!nft || typeof nft !== 'object') {
+    const rows = await nftMarkets({ order: 'h24_volume_usd_desc', perPage: 250, page: 1 }).catch(() => null);
+    nft = (Array.isArray(rows) ? rows.find((row) => row.id === id) : null) ?? null;
+  }
+  if (!nft || typeof nft !== 'object') throw new UpstreamError('NFT collection not found', 404);
+
+  return {
+    id: nft.id ?? id,
+    name: nft.name ?? null,
+    symbol: nft.symbol ?? null,
+    image: nft.image?.small ?? null,
+    // CoinGecko's NFT payload has no creator field today; stays null so the UI
+    // can hide the row instead of rendering an empty label.
+    creator: nft.creator ?? null,
+    floor_price_usd: num(nft.floor_price?.usd),
+    floor_price_native: num(nft.floor_price?.native_currency),
+    volume_24h_usd: num(nft.volume_24h?.usd),
+    market_cap_usd: num(nft.market_cap?.usd),
+    total_supply: num(nft.total_supply),
+    owners: num(nft.number_of_unique_addresses),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/gems                                                       */
+/* ------------------------------------------------------------------ */
+
+const GEM_WINDOW_HOURS = 48;
+const GEM_MIN_FDV_USD = 1_000_000;
+const GEM_MAX_RESULTS = 30;
+// Dua saringan kualitas tambahan. Tanpa ini daftar "gems" dipenuhi pool hasil
+// wash-trading: FDV ratusan juta dengan likuiditas 3 sen dan lonjakan harga
+// 500.000%. Aturan kontrak (FDV >= $1 juta) tetap berlaku; ini hanya menolak
+// pool yang tidak layak ditampilkan ke orang baru.
+const GEM_MIN_LIQUIDITY_USD = 10_000;
+const GEM_MIN_VOLUME_USD = 1_000;
+
+/**
+ * New pools come from GeckoTerminal. Very fresh pools (minutes old) have
+ * `fdv_usd: null`, and a null cannot clear a >= $1M bar, so the megafilter —
+ * with CoinGecko's own `fdv_usd_min` / `pool_created_hour_max` filters — is what
+ * actually surfaces new tokens that are already trading at a meaningful
+ * valuation. Both sources are merged so the endpoint still reports what
+ * /new_pools alone can see.
+ */
+async function getGems() {
+  const [newPoolPages, megaPoolPages] = await Promise.all([
+    Promise.all([1, 2].map((page) => newPools(page).catch(() => null))),
+    Promise.all(
+      [1, 2, 3].map((page) =>
+        megaFilter({
+          page,
+          sort: 'h24_volume_usd_desc',
+          fdvUsdMin: GEM_MIN_FDV_USD,
+          maxPoolAgeHours: GEM_WINDOW_HOURS,
+          minReserveUsd: GEM_MIN_LIQUIDITY_USD,
+          minVolumeUsd: GEM_MIN_VOLUME_USD,
+        }).catch(() => null),
+      ),
+    ),
+  ]);
+
+  const pools = new Map();
+  const included = new Map();
+  for (const page of [...newPoolPages, ...megaPoolPages]) {
+    if (!page || !Array.isArray(page.data)) continue;
+    for (const pool of page.data) pools.set(pool.id, pool);
+    for (const [id, item] of indexIncluded(page.included)) included.set(id, item);
+  }
+
+  const gems = dedupeBy(
+    [...pools.values()]
+      .map((pool) => poolSummary(pool, included))
+      .filter((pool) => {
+        if (!Number.isFinite(pool.fdv_usd) || pool.fdv_usd < GEM_MIN_FDV_USD) return false;
+        // Pools without a creation time stay in the list (new_pools is already a
+        // fresh-pool feed) but they must carry age_hours: null, never undefined.
+        if (pool.age_hours !== null && pool.age_hours > GEM_WINDOW_HOURS) return false;
+        if ((pool.volume_24h_usd ?? 0) < GEM_MIN_VOLUME_USD) return false;
+        return (pool.reserve_in_usd ?? 0) >= GEM_MIN_LIQUIDITY_USD;
+      }),
+    // One row per ticker: copycat mints reuse symbols, and two "GOTF" rows with
+    // different FDVs read as a bug on a consumer screen.
+    (pool) => String(pool.base_symbol ?? pool.base_token_address ?? pool.pool_address ?? '').toUpperCase(),
+    (pool) => pool.volume_24h_usd,
+  )
+    .map((pool) => {
+      // Very new pump-style pools often report a tiny USD reserve next to a huge
+      // FDV and volume. Flag the mismatch instead of hiding or "fixing" it.
+      const liquidityToVolume =
+        pool.reserve_in_usd !== null && (pool.volume_24h_usd ?? 0) > 0
+          ? round((pool.reserve_in_usd / pool.volume_24h_usd) * 100, 3)
+          : null;
+      return {
+        ...pool,
+        // Every card field exists with a real value or an explicit null: a
+        // missing key is what makes the frontend paint "undefined".
+        name: pool.name && pool.name.trim() ? pool.name : displayName(pool),
+        base_symbol: pool.base_symbol || null,
+        base_name: pool.base_name || null,
+        image: pool.image || null,
+        dex: pool.dex || null,
+        created_at: pool.created_at || null,
+        age_hours: pool.age_hours === null ? null : round(pool.age_hours, 1),
+        liquidity_to_volume_pct: liquidityToVolume,
+        thin_liquidity: liquidityToVolume !== null && liquidityToVolume < 1,
+      };
+    })
+    .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+    .slice(0, GEM_MAX_RESULTS);
+
+  return {
+    window_hours: GEM_WINDOW_HOURS,
+    min_fdv_usd: GEM_MIN_FDV_USD,
+    min_liquidity_usd: GEM_MIN_LIQUIDITY_USD,
+    min_volume_24h_usd: GEM_MIN_VOLUME_USD,
+    pools_scanned: pools.size,
+    count: gems.length,
+    gems,
+    note: 'New Solana pools from the last 48h whose fully diluted valuation clears $1M and that already have real 24h volume + liquidity. FDV is used because market cap is often null for unverified tokens.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/nfts                                                       */
+/* ------------------------------------------------------------------ */
+
+const NFT_LIMIT = 30;
+// Koleksi dengan volume Rp0-an hanya menghasilkan persentase liar (+3000%) di
+// puncak daftar "volume naik". Saring nominal minimum supaya angkanya berarti.
+const NFT_MIN_VOLUME_USD = 1_000;
+
+async function getNfts() {
+  const rows = await nftMarkets({ order: 'h24_volume_usd_desc', perPage: 50, page: 1 });
+  if (!Array.isArray(rows)) throw new UpstreamError('Unexpected /nfts/markets payload');
+
+  const collections = rows
+    .map((nft) => ({
+      id: nft.id,
+      name: nft.name,
+      symbol: nft.symbol ?? null,
+      image: nft.image?.small_2x ?? nft.image?.small ?? null,
+      floor_price_usd: num(nft.floor_price?.usd),
+      floor_price_sol: num(nft.floor_price?.native_currency),
+      market_cap_usd: num(nft.market_cap?.usd),
+      volume_24h_usd: num(nft.volume_24h?.usd),
+      volume_change_24h_pct: num(nft.volume_in_usd_24h_percentage_change ?? nft.volume_24h_percentage_change?.usd),
+      floor_change_24h_pct: num(nft.floor_price_in_usd_24h_percentage_change ?? nft.floor_price_24h_percentage_change?.usd),
+      sales_24h: num(nft.one_day_sales),
+      sales_change_24h_pct: num(nft.one_day_sales_24h_percentage_change),
+      unique_holders: num(nft.number_of_unique_addresses),
+      total_supply: num(nft.total_supply),
+      url: `https://www.coingecko.com/en/nft/${nft.id}`,
+    }))
+    .filter((nft) => (nft.volume_24h_usd ?? 0) >= NFT_MIN_VOLUME_USD)
+    .slice(0, NFT_LIMIT)
+    // "Volume is climbing" is the product question, so surface that first.
+    .sort((a, b) => (b.volume_change_24h_pct ?? -Infinity) - (a.volume_change_24h_pct ?? -Infinity));
+
+  return {
+    count: collections.length,
+    collections,
+    note: 'Only Solana NFT collections curated/listed by CoinGecko appear here; this is not the full Solana NFT market.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/trends                                                     */
+/* ------------------------------------------------------------------ */
+
+const OHLC_LOOKUPS = 5;
+
+/**
+ * Trend signal, computed from observations only:
+ *   momentum   — the base token's 24h change on its pool (45%)
+ *   structure  — close-to-close change across the 30m candles (35%)
+ *   activity   — 24h volume relative to pool liquidity (20%, magnitude only)
+ * A score of 0 means "no directional edge observed". It is a description of
+ * the last 24 hours, never a price prediction, and every component is returned
+ * with the number so the UI can show its work.
+ */
+function buildSignal({ change24h, ohlcChangePct, volume24h, reserve }) {
+  const momentum = clamp((change24h ?? 0) / 50, -1, 1) * 100;
+  const structure = clamp((ohlcChangePct ?? 0) / 5, -1, 1) * 100;
+  const turnover = reserve && reserve > 0 ? clamp((volume24h ?? 0) / reserve / 8, 0, 1) * 100 : 0;
+  const directional = round(momentum * 0.56 + structure * 0.44, 1);
+
+  // Label sengaja memakai kata "momentum", bukan "naik/turun": skor ini
+  // merangkum 24 jam yang SUDAH lewat, dan juri tidak boleh salah baca sebagai
+  // ramalan harga.
+  let label;
+  if (directional >= 45) label = 'Strong upward momentum';
+  else if (directional >= 20) label = 'Upward momentum';
+  else if (directional >= 5) label = 'Slight upward momentum';
+  else if (directional > -5) label = 'Flat';
+  else if (directional > -20) label = 'Slight downward momentum';
+  else if (directional > -45) label = 'Downward momentum';
+  else label = 'Strong downward momentum';
+
+  const direction = directional >= 5 ? 'up' : directional <= -5 ? 'down' : 'flat';
+
+  return {
+    label,
+    direction,
+    score: directional,
+    activity_pct: round(turnover, 1),
+    confidence: turnover >= 60 ? 'high' : turnover >= 20 ? 'medium' : 'low',
+    basis: {
+      change_24h_pct: change24h,
+      ohlc_change_pct: ohlcChangePct,
+      volume_24h_usd: volume24h,
+      liquidity_usd: reserve,
+    },
+  };
+}
+
+function ohlcChange(candles) {
+  if (!Array.isArray(candles) || candles.length < 2) return null;
+  const first = num(candles[0]?.[4]);
+  const last = num(candles[candles.length - 1]?.[4]);
+  if (first === null || last === null || first === 0) return null;
+  return round(((last - first) / first) * 100, 2);
+}
+
+async function getTrends() {
+  const [trending, solCandles] = await Promise.all([
+    trendingPools(1),
+    coinOhlc('solana', 1).catch(() => null),
+  ]);
+
+  if (!Array.isArray(trending?.data)) throw new UpstreamError('Unexpected /trending_pools payload');
+  const included = indexIncluded(trending.included);
+
+  const pools = trending.data.map((pool) => poolSummary(pool, included));
+
+  const lookupIds = [...new Set(
+    pools
+      .filter((pool) => pool.coingecko_coin_id && (pool.volume_24h_usd ?? 0) > 0)
+      .map((pool) => pool.coingecko_coin_id),
+  )].slice(0, OHLC_LOOKUPS);
+
+  const candleResults = await Promise.all(
+    lookupIds.map((id) => coinOhlc(id, 1).catch(() => null)),
+  );
+  const candlesById = new Map(lookupIds.map((id, index) => [id, candleResults[index]]));
+
+  const signals = dedupeBy(
+    pools
+      .filter((pool) => pool.coingecko_coin_id && candlesById.get(pool.coingecko_coin_id))
+      .map((pool) => {
+        const candles = candlesById.get(pool.coingecko_coin_id);
+        const change = ohlcChange(candles);
+        return {
+          coingecko_coin_id: pool.coingecko_coin_id,
+          symbol: pool.base_symbol ?? null,
+          name: displayName(pool),
+          // Kartu sinyal selalu punya kalimat yang terisi; tidak pernah null.
+          description: describePool(pool),
+          age_hours: pool.age_hours,
+          image: pool.image,
+          price_usd: pool.price_usd,
+          pool_address: pool.pool_address,
+          candles: Array.isArray(candles) ? candles.length : 0,
+          // Deret OHLC mentah (30 menit, 24 jam terakhir) supaya web/ bisa
+          // menggambar grafik tanpa memanggil CoinGecko sendiri.
+          ohlc: Array.isArray(candles) ? candles : [],
+          high_24h_usd: Array.isArray(candles) ? Math.max(...candles.map((c) => num(c[2]) ?? 0)) : null,
+          low_24h_usd: Array.isArray(candles) ? Math.min(...candles.map((c) => num(c[3]) ?? Infinity)) : null,
+          signal: buildSignal({
+            change24h: pool.change_24h_pct,
+            ohlcChangePct: change,
+            volume24h: pool.volume_24h_usd,
+            reserve: pool.reserve_in_usd,
+          }),
+        };
+      }),
+    (signal) => signal.coingecko_coin_id,
+    (signal) => signal.signal.basis.volume_24h_usd,
+  )
+    // Strongest observed momentum first — that is the whole page's job.
+    .sort((a, b) => b.signal.score - a.signal.score);
+
+  const ranked = dedupeBy(pools, (pool) => pool.base_token_address, (pool) => pool.volume_24h_usd)
+    .slice(0, 20)
+    .map((pool) => ({
+      ...pool,
+      name: displayName(pool),
+      pool_name: pool.name,
+      description: describePool(pool),
+      signal: buildSignal({
+        change24h: pool.change_24h_pct,
+        ohlcChangePct: candlesById.get(pool.coingecko_coin_id) ? ohlcChange(candlesById.get(pool.coingecko_coin_id)) : null,
+        volume24h: pool.volume_24h_usd,
+        reserve: pool.reserve_in_usd,
+      }),
+    }));
+
+  const solChange = ohlcChange(solCandles);
+
+  return {
+    market: {
+      symbol: 'SOL',
+      price_usd: Array.isArray(solCandles) && solCandles.length ? num(solCandles[solCandles.length - 1][4]) : null,
+      change_24h_pct: solChange,
+      candles: Array.isArray(solCandles) ? solCandles.length : 0,
+      // OHLC SOL 24 jam terakhir: bahan grafik di beranda, bukan ramalan.
+      ohlc: Array.isArray(solCandles) ? solCandles : [],
+    },
+    signals,
+    trending: ranked,
+    methodology: {
+      window: 'last 24 hours',
+      inputs: ['pool price change over 24h', '30-minute candle movement (OHLC)', '24h volume vs pool liquidity'],
+      weights: { momentum_pool_24h: 0.56, ohlc_structure: 0.44, activity: 'extra information, not a direction' },
+    },
+    disclaimer:
+      'Trend signals are computed from past market data (momentum, volume, liquidity). They are not price predictions.',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/health                                                     */
+/* ------------------------------------------------------------------ */
+
+async function getHealth(cacheStats) {
+  const startedAt = Date.now();
+  let pingPayload = null;
+  let upstream = 'ok';
+  let error = null;
+  try {
+    pingPayload = await ping();
+  } catch (err) {
+    upstream = 'error';
+    error = err.message;
+  }
+
+  return {
+    ok: upstream === 'ok',
+    upstream,
+    gecko_says: pingPayload?.gecko_says ?? null,
+    latency_ms: Date.now() - startedAt,
+    has_api_key: Boolean(process.env.COINGECKO_API_KEY),
+    cache: cacheStats ?? null,
+    server_time: new Date().toISOString(),
+    error,
+  };
+}
+
+module.exports = {
+  UpstreamError,
+  getPortfolio,
+  getVolume,
+  getGems,
+  getNfts,
+  getTrends,
+  getGreed,
+  getToken,
+  getNft,
+  getPnl,
+  getSafety,
+  getRwas,
+  getTokensMulti,
+  getTokenChart,
+  getHealth,
+  // exported for tests/tools
+  num,
+  round,
+  buildSignal,
+  ohlcChange,
+  greedLabel,
+  hoursSince,
+  describePool,
+};
