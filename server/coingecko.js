@@ -246,6 +246,12 @@ const nftMarkets = ({ order = 'h24_volume_usd_desc', perPage = 50, page = 1 } = 
 const solMarketChart = ({ days = 365, interval = 'daily' } = {}) =>
   cgGet('/coins/solana/market_chart', { vs_currency: 'usd', days, interval });
 
+/** Global market data. `data.fear_and_greed_index` is the platform-wide index. */
+const globalMarket = () => cgGet('/global');
+
+/** Official Fear and Greed history: rows of [timestamp_ms, value, sentiment]. */
+const greedChart = (days = 7) => cgGet('/global/fear_and_greed_chart', { days });
+
 const coinContract = (address) => cgGet(`/coins/solana/contract/${encodeURIComponent(address)}`);
 
 const nftById = (id) => cgGet(`/nfts/${encodeURIComponent(id)}`);
@@ -532,77 +538,77 @@ async function getVolume() {
 /* GET /api/greed                                                      */
 /* ------------------------------------------------------------------ */
 
-const GREED_DAYS = 365;
-const GREED_MONTHS = 12;
+const GREED_HISTORY_DAYS = 7;
+const GREED_HISTORY_ITEMS = 7;
 
-function greedLabel(score) {
-  if (score <= 24) return 'Fear';
-  if (score <= 44) return 'Cautious';
-  if (score <= 55) return 'Neutral';
-  if (score <= 75) return 'Greed';
-  return 'Very Greedy';
+/** extreme_fear → "Extreme Fear", extreme_greed → "Extreme Greed". */
+function greedLabel(sentiment) {
+  const text = String(sentiment ?? '').trim().toLowerCase();
+  if (!text) return 'Unknown';
+  return text
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 }
 
 /**
- * Volume-based greed indicator. CoinGecko has no volume greed index of its own,
- * so the score is our formula on two real observations:
- *   avg_monthly = (sum of the 365 daily volumes) / 12
- *   ratio       = today's 24h volume / avg_monthly
- *   score       = clamp(round(50 + 25 * log2(ratio)), 0, 100)
- * ratio 1 → 50, 2 → 75, 0.5 → 25, 4 → 100, 0.25 → 0.
- *
- * Catatan skala (dilaporkan ke Boone): karena pembaginya volume SATU BULAN
- * (bukan satu hari), ratio normal Solana hanya ~0,03-0,05 sehingga `score`
- * hampir selalu jatuh ke 0. Rumus kontrak tetap dipakai apa adanya sebagai
- * `score`; `diagnostics` menyertakan pembanding harian supaya selisih skala ini
- * kelihatan tanpa mengubah kontrak.
+ * One chart row. CoinGecko sends `[timestamp_ms, value, sentiment]`; the date is
+ * the UTC day so the 7 points line up with what CoinGecko shows.
+ */
+function greedHistoryPoint(row) {
+  if (!Array.isArray(row)) return null;
+  const [timestamp, value, sentiment] = row;
+  const ms = num(timestamp);
+  const at = ms === null ? null : new Date(ms);
+  return {
+    date: at && Number.isFinite(at.getTime()) ? at.toISOString().slice(0, 10) : null,
+    value: num(value),
+    sentiment: typeof sentiment === 'string' && sentiment.trim() ? sentiment.trim() : null,
+  };
+}
+
+/**
+ * Official CoinGecko Fear and Greed Index. `/global` carries the current value
+ * and sentiment; `/global/fear_and_greed_chart?days=7` carries the daily
+ * history. No volume formula of our own any more — the number is CoinGecko's.
  */
 async function getGreed() {
-  const [chart, markets] = await Promise.all([
-    solMarketChart({ days: GREED_DAYS, interval: 'daily' }),
-    coinMarkets({ ids: 'solana', perPage: 1, page: 1 }),
+  const [overview, chart] = await Promise.all([
+    globalMarket(),
+    greedChart(GREED_HISTORY_DAYS),
   ]);
 
-  const points = Array.isArray(chart?.total_volumes) ? chart.total_volumes : [];
-  // CoinGecko returns the 365 closed days plus today's still-open bucket. Today
-  // is measured separately below, so drop the trailing partial day.
-  const daily = points.length > GREED_DAYS ? points.slice(0, GREED_DAYS) : points;
-  const volumes = daily.map(([, value]) => num(value)).filter((value) => value !== null);
+  const latest = overview?.data?.fear_and_greed_index ?? null;
+  const score = num(latest?.value);
+  const sentiment = typeof latest?.sentiment === 'string' ? latest.sentiment.trim() : null;
 
-  if (volumes.length < GREED_DAYS * 0.9) {
-    throw new UpstreamError(`SOL volume history incomplete (${volumes.length}/${GREED_DAYS} days)`, 502);
+  if (score === null || score < 0 || score > 100 || !sentiment) {
+    throw new UpstreamError('CoinGecko Fear and Greed Index is unavailable', 502);
   }
 
-  const totalVolume = volumes.reduce((sum, value) => sum + value, 0);
-  const avgMonthly = totalVolume / GREED_MONTHS;
-  const today = num(Array.isArray(markets) ? markets[0]?.total_volume : null);
+  const rows = Array.isArray(chart?.fear_and_greed) ? chart.fear_and_greed : [];
+  const history = rows
+    .map(greedHistoryPoint)
+    .filter((point) => point && point.date && point.value !== null && point.sentiment)
+    // Oldest first so the chart reads left to right; keep the latest 7 days.
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-GREED_HISTORY_ITEMS);
 
-  if (today === null || !(avgMonthly > 0)) {
-    throw new UpstreamError('SOL 24h volume is unavailable', 502);
+  if (history.length < GREED_HISTORY_ITEMS) {
+    throw new UpstreamError(
+      `CoinGecko Fear and Greed history incomplete (${history.length}/${GREED_HISTORY_ITEMS} days)`,
+      502,
+    );
   }
-
-  const ratio = today / avgMonthly;
-  const score = Math.round(clamp(50 + 25 * Math.log2(ratio), 0, 100));
-
-  // Pembanding harian: rata-rata volume per hari dari 365 hari yang sama.
-  const avgDaily = totalVolume / volumes.length;
-  const ratioDaily = avgDaily > 0 ? today / avgDaily : null;
 
   return {
-    today_volume_usd: round(today, 2),
-    avg_monthly_volume_usd: round(avgMonthly, 2),
-    ratio: round(ratio, 4),
-    score,
-    label: greedLabel(score),
+    score: Math.round(score),
+    label: greedLabel(sentiment),
+    sentiment,
+    source: 'CoinGecko Fear and Greed Index',
+    history,
     updated_at: new Date().toISOString(),
-    days_measured: volumes.length,
-    diagnostics: {
-      avg_daily_volume_usd: round(avgDaily, 2),
-      ratio_vs_daily: round(ratioDaily, 4),
-      score_vs_daily:
-        ratioDaily === null ? null : Math.round(clamp(50 + 25 * Math.log2(ratioDaily), 0, 100)),
-      note: 'score uses the contract formula (monthly volume divisor). ratio_vs_daily is a scale comparison.',
-    },
   };
 }
 

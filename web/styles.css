@@ -771,6 +771,74 @@ canvas#ohlc-canvas {
 .greed-zone.z-rakus   i { background: var(--green); }
 .greed-zone.z-sangat  i { background: var(--green-deep); }
 
+/* Sentiment chip */
+.sentiment-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.sentiment-chip.sent-fear          { color: #fff; background: var(--red); }
+.sentiment-chip.sent-extreme-fear  { color: #fff; background: var(--red-deep); }
+.sentiment-chip.sent-neutral       { color: var(--ink2); background: rgba(28,28,46,0.08); }
+.sentiment-chip.sent-greed         { color: #fff; background: var(--green); }
+.sentiment-chip.sent-extreme-greed { color: #fff; background: var(--green-deep); }
+
+/* 7-day history mini-bar */
+.greed-history {
+  margin: 8px 0 6px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--hairline);
+}
+.hist-titles {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink3);
+  margin-bottom: 4px;
+}
+.hist-row {
+  display: flex;
+  gap: 2px;
+  height: 16px;
+}
+.hb {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+}
+.hb.lb-low      { background: var(--red); }
+.hb.lb-mid-low   { background: var(--amber); }
+.hb.lb-mid       { background: var(--ink3); }
+.hb.lb-mid-high  { background: var(--green); }
+.hb.lb-high      { background: var(--green-deep); }
+
+.hist-meta {
+  font-size: 11px;
+  color: var(--ink2);
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.hist-delta {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* Atribution */
+.greed-source {
+  font-size: 10px;
+  color: var(--ink3);
+  margin: 4px 0 0;
+}
+
+
 /* ---------------- Lembaran detail (gem & NFT) ---------------- */
 
 .sheet-backdrop {

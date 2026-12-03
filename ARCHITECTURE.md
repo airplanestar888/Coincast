@@ -41,6 +41,7 @@ Frontend HANYA memanggil endpoint ini (jangan panggil CoinGecko langsung):
 | `GET /api/gems` | `GET /onchain/networks/solana/new_pools` (+ `GET /onchain/pools/megafilter` kalau perlu) | pool baru 48 jam terakhir, filter `fdv_usd >= 1.000.000` (market_cap_usd sering null — FDV jadi proksi). |
 | `GET /api/nfts` | `GET /nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` | floor price, market cap, volume 24h, perubahan volume. Hanya koleksi terkurasi yang terdaftar. |
 | `GET /api/trends` | `GET /onchain/networks/solana/trending_pools` + `GET /coins/{id}/ohlc` | trending pools/token + OHLC buat sinyal tren. |
+| `GET /api/greed` | `GET /global` + `GET /global/fear_and_greed_chart?days=7` | skor CoinGecko Fear and Greed Index (0–100), label sentimen, dan riwayat 7 hari. Sumbernya index resmi CoinGecko, bukan rumus volume sendiri. |
 | `GET /api/health` | `GET /ping` | cek key + status API. |
 
 Aturan proxy:

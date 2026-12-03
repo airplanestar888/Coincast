@@ -122,12 +122,22 @@ async function hit(label, path, check, expectedStatus = 200) {
   }));
 
   results.push(await hit('greed', '/api/greed', (b) => {
-    if (!(b.today_volume_usd > 0)) return 'today_volume_usd missing';
-    if (!(b.avg_monthly_volume_usd > 0)) return 'avg_monthly_volume_usd missing';
-    if (typeof b.ratio !== 'number') return 'ratio is not a number';
-    if (!Number.isInteger(b.score) || b.score < 0 || b.score > 100) return `score out of range: ${b.score}`;
-    if (!['Fear', 'Cautious', 'Neutral', 'Greed', 'Very Greedy'].includes(b.label)) return `unknown label: ${b.label}`;
+    if (!Number.isFinite(b.score) || b.score < 0 || b.score > 100) return `score out of range: ${b.score}`;
+    if (typeof b.label !== 'string' || !b.label.trim()) return 'label is empty';
+    if (typeof b.sentiment !== 'string' || !b.sentiment.trim()) return 'sentiment is empty';
+    if (b.source !== 'CoinGecko Fear and Greed Index') return `unexpected source: ${b.source}`;
     if (!b.updated_at) return 'updated_at missing';
+    if (!Array.isArray(b.history)) return 'history is not an array';
+    if (b.history.length !== 7) return `history has ${b.history.length} items, expected 7`;
+    for (const point of b.history) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(point.date ?? '')) return `history date is not YYYY-MM-DD: ${point.date}`;
+      if (!Number.isFinite(point.value) || point.value < 0 || point.value > 100) {
+        return `history value out of range on ${point.date}: ${point.value}`;
+      }
+      if (typeof point.sentiment !== 'string' || !point.sentiment.trim()) {
+        return `history sentiment is empty on ${point.date}`;
+      }
+    }
     b.sample = { ...b };
     return null;
   }));

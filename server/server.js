@@ -114,7 +114,7 @@ app.get('/api', (req, res) => {
       '/api/nfts': 'Solana NFT collections ordered by 24h volume momentum',
       '/api/nfts/:id': 'Metadata for one CoinGecko NFT collection',
       '/api/trends': 'Trending pools + OHLC-based trend signals (not price predictions)',
-      '/api/greed': 'Volume-based Solana greed score (0-100)',
+      '/api/greed': 'CoinGecko Fear and Greed Index score (0-100) + 7-day history',
       '/api/token/:address': 'Metadata + market data for one Solana token contract',
       '/api/pnl?address=<solana wallet>': 'Realized/unrealized PnL for a wallet (read-only)',
       '/api/safety?address=<solana wallet>': 'Red-flag check of a wallet top holdings (read-only)',
