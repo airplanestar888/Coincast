@@ -638,10 +638,56 @@ function watchlistRowsHtml(items, liveByAddr = {}) {
         '<div class="mpills">' + (pills || '<span class="mpill mono">' + shortAddr(item.address) + "</span>") + "</div>" +
       "</div>" +
       '<div class="num"><div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
-      '<div class="t2"><span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+      '<div class="t2">' + (live.change_24h_pct != null ? chip(live.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
       rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img) +
     "</div>";
   }).join("") + "</div>";
+}
+
+function solSvgHtml(gradId, stops) {
+  return '<svg viewBox="0 0 24 24" fill="none">' +
+    '<defs><linearGradient id="' + gradId + '" x1="0" y1="1" x2="1" y2="0">' +
+      '<stop offset="0%" stop-color="' + stops[0] + '"/><stop offset="52%" stop-color="' + stops[1] + '"/><stop offset="100%" stop-color="' + stops[2] + '"/>' +
+    "</linearGradient></defs>" +
+    '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="url(#' + gradId + ')"/>' +
+  "</svg>";
+}
+
+function solMarkHtml(uid) {
+  return '<span class="sol-mark" aria-hidden="true">' + solSvgHtml("solg-" + uid, ["#9945FF", "#19FB9B", "#00D1FF"]) + "</span>";
+}
+
+function solWatermarkHtml(uid) {
+  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid, ["#c084fc", "#5eead4", "#ffffff"]) + "</span>";
+}
+
+function cgCutoutSvg(uid) {
+  const mid = "cgm-" + uid;
+  const cid = "cgc-" + uid;
+  return '<svg viewBox="0 0 100 100" fill="none">' +
+    "<defs>" +
+      '<clipPath id="' + cid + '"><circle cx="50" cy="50" r="44"/></clipPath>' +
+      '<mask id="' + mid + '">' +
+        '<circle cx="50" cy="50" r="44" fill="white"/>' +
+        '<g clip-path="url(#' + cid + ')">' +
+          '<path d="M25 94C23 68 26 40 41 27C54 16 73 19 82 32C87 40 86 50 77 56C70 61 58 63 50 61C47 71 46 83 47 94Z" fill="black"/>' +
+          '<circle cx="64" cy="34" r="6.2" fill="white"/>' +
+          '<circle cx="65.5" cy="34" r="2.7" fill="black"/>' +
+          '<path d="M59 48Q71 52 82 46" stroke="white" stroke-width="2.8" stroke-linecap="round" fill="none"/>' +
+        "</g>" +
+      "</mask>" +
+    "</defs>" +
+    '<circle cx="50" cy="50" r="44" fill="currentColor" mask="url(#' + mid + ')"/>' +
+    '<circle cx="50" cy="50" r="44" stroke="currentColor" stroke-opacity="0.35" stroke-width="2" fill="none"/>' +
+  "</svg>";
+}
+
+function cgMarkHtml(uid) {
+  return '<span class="cg-mark" aria-hidden="true">' + cgCutoutSvg("mk-" + uid) + "</span>";
+}
+
+function cgWatermarkHtml(uid) {
+  return '<span class="card-wm card-wm-cg" aria-hidden="true">' + cgCutoutSvg("wm-" + uid) + "</span>";
 }
 
 function safetyScannerCardHtml() {
@@ -651,8 +697,9 @@ function safetyScannerCardHtml() {
   ).join("");
   const watched = getWatchlist();
   return (
-    '<section class="card span-12">' +
-      '<div class="card-head"><h2>Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
+    '<section class="card card-coingecko span-12">' +
+      cgWatermarkHtml("scanner") +
+      '<div class="card-head"><h2>' + cgMarkHtml("scanner") + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
       '<p class="desc">Paste any Solana token contract address before buying to scan mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
       '<form id="token-scan-form" autocomplete="off">' +
         '<div class="field">' +
@@ -724,18 +771,11 @@ async function loadHome() {
     svgIcon("wallet", "sm") + esc(p.label) + "</button>",
   ).join("");
 
-  const solMark =
-    '<span class="sol-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none">' +
-      '<defs><linearGradient id="solg" x1="0" y1="1" x2="1" y2="0">' +
-        '<stop offset="0%" stop-color="#9945FF"/><stop offset="52%" stop-color="#19FB9B"/><stop offset="100%" stop-color="#00D1FF"/>' +
-      "</linearGradient></defs>" +
-      '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="url(#solg)"/>' +
-    "</svg></span>";
-
   $("#home-root").innerHTML =
     (gr ? weatherHeroHtml(gr) : "") +
     '<section class="card card-hero card-solana span-5">' +
-      '<div class="card-head"><h2>' + solMark + 'Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+      solWatermarkHtml("home") +
+      '<div class="card-head"><h2>' + solMarkHtml("home") + 'Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub"><span>' + v.tokens.length + " top coins</span><span>·</span><span>Updated " + relTime(epCache["volume"]?.ts || Date.now()) + "</span></p>" +
       '<div class="pulse-split">' +
@@ -791,8 +831,9 @@ function renderMarketCards(v, gemsAll, nftsAll) {
   const nftsShown = marketExpanded.nfts ? nftsAll : nftsAll.slice(0, INITIAL_MARKET_ITEMS);
 
   root.innerHTML =
-    '<section class="card card-hero span-12">' +
-      '<div class="card-head"><h2>Solana Volume</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+    '<section class="card card-hero card-solana span-12">' +
+      solWatermarkHtml("mkt") +
+      '<div class="card-head"><h2>' + solMarkHtml("mkt") + 'Solana Volume</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<div class="mpills" style="margin-top:6px">' +
         '<span class="mpill teal">' + svgIcon("activity", "sm") + "Native: " + fmtUsd(v.native_volume_24h_usd) + "</span>" +
@@ -1337,8 +1378,9 @@ async function loadAlertsView() {
       '<div class="chart-stats" id="chart-stats"></div>' +
     "</section>" +
 
-    '<section class="card span-5">' +
-      '<div class="card-head"><h2>Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
+    '<section class="card card-coingecko span-5">' +
+      cgWatermarkHtml("guide") +
+      '<div class="card-head"><h2>' + cgMarkHtml("guide") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
       '<p class="desc">Signals summarize observed momentum and liquidity turnover from the last 24 hours:</p>' +
       '<ul class="sig-types">' +
         "<li>" + SIG_TAG.momentum[0] + " steady multi-hour buying &amp; selling</li>" +

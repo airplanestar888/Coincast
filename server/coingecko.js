@@ -270,7 +270,9 @@ const onchainTokenPools = (address) =>
   cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/pools`, { page: 1, include: 'dex' });
 
 const tokensMulti = (addresses) =>
-  cgGet(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(addresses)}`);
+  cgGet(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(addresses)}`, {
+    include: 'top_pools',
+  });
 
 const tokenOhlcvHour = (address, { aggregate = 4, limit = 42 } = {}) =>
   cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/ohlcv/hour`, {
@@ -948,8 +950,20 @@ async function getTokensMulti(addresses) {
   const normalized = [...new Set(addresses.map(resolveMintAddress))];
   const payload = await tokensMulti(normalized.join(','));
   const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const includedMap = indexIncluded(payload?.included);
   const tokens = rows.map((token) => {
     const attrs = token?.attributes ?? {};
+    const poolRefs = Array.isArray(token?.relationships?.top_pools?.data)
+      ? token.relationships.top_pools.data
+      : [];
+    let change24h = null;
+    for (const ref of poolRefs) {
+      const pool = includedMap.get(ref.id);
+      if (pool?.relationships?.base_token?.data?.id === token.id) {
+        change24h = num(pool?.attributes?.price_change_percentage?.h24);
+        if (change24h !== null) break;
+      }
+    }
     return {
       address: attrs.address ?? null,
       symbol: attrs.symbol ? String(attrs.symbol).toUpperCase() : null,
@@ -958,12 +972,34 @@ async function getTokensMulti(addresses) {
       coingecko_id: attrs.coingecko_coin_id ?? null,
       decimals: num(attrs.decimals),
       price_usd: num(attrs.price_usd),
+      change_24h_pct: change24h,
       fdv_usd: num(attrs.fdv_usd),
       market_cap_usd: num(attrs.market_cap_usd),
       reserve_in_usd: num(attrs.total_reserve_in_usd),
       volume_24h_usd: num(attrs.volume_usd?.h24),
     };
   });
+
+  // Fallback for quote-dominant blue-chips (e.g. SOL/USDC) whose top pool lists them as quote token
+  const missingIds = [
+    ...new Set(tokens.filter((t) => t.change_24h_pct === null && t.coingecko_id).map((t) => t.coingecko_id)),
+  ];
+  if (missingIds.length) {
+    try {
+      const markets = await coinMarkets({ ids: missingIds.join(','), perPage: missingIds.length });
+      if (Array.isArray(markets)) {
+        const byId = new Map(markets.map((m) => [m.id, num(m.price_change_percentage_24h_in_currency)]));
+        for (const t of tokens) {
+          if (t.change_24h_pct === null && t.coingecko_id && byId.has(t.coingecko_id)) {
+            t.change_24h_pct = byId.get(t.coingecko_id);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: still return token market figures if CoinGecko markets fallback fails
+    }
+  }
+
   return { count: tokens.length, tokens, note: 'Batch metadata and market figures for the requested Solana token addresses.' };
 }
 

@@ -470,7 +470,71 @@ body::before {
       0 24px 46px rgba(60, 30, 134, 0.34);
   }
 }
-.sol-mark {
+
+.card-coingecko {
+  border: 1px solid rgba(190, 242, 100, 0.28);
+  border-bottom-color: rgba(5, 36, 20, 0.55);
+  color: #f0fdf4;
+  background:
+    radial-gradient(75% 80% at 96% 4%, rgba(141, 198, 63, 0.22), transparent 62%),
+    radial-gradient(55% 65% at 6% 96%, rgba(34, 197, 94, 0.20), transparent 60%),
+    linear-gradient(145deg, #092c1c 0%, #10462d 52%, #175d3b 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.16) inset,
+    0 -3px 0 rgba(4, 24, 14, 0.45) inset,
+    0 6px 14px rgba(9, 44, 28, 0.22),
+    0 18px 38px rgba(16, 70, 45, 0.25);
+}
+@media (hover: hover) {
+  .card-coingecko:not(.is-receding):hover {
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.22) inset,
+      0 -3px 0 rgba(141, 198, 63, 0.26) inset,
+      0 10px 22px rgba(9, 44, 28, 0.26),
+      0 24px 46px rgba(23, 93, 59, 0.34);
+  }
+}
+
+.card-solana > *:not(.card-wm),
+.card-coingecko > *:not(.card-wm) {
+  position: relative;
+  z-index: 1;
+}
+
+.card-wm {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.card-wm svg {
+  position: absolute;
+  display: block;
+}
+.card-wm-sol svg {
+  width: 158px;
+  height: 158px;
+  right: -20px;
+  top: 16px;
+  transform: rotate(-10deg);
+  opacity: 0.18;
+}
+.card-wm-cg svg {
+  width: 176px;
+  height: 176px;
+  right: -22px;
+  bottom: -26px;
+  transform: rotate(-10deg);
+  color: rgba(163, 230, 53, 0.16);
+}
+@media (max-width: 520px) {
+  .card-wm-sol svg { width: 132px; height: 132px; right: -18px; top: 14px; }
+  .card-wm-cg svg { width: 146px; height: 146px; right: -20px; bottom: -22px; }
+}
+
+.sol-mark, .cg-mark {
   width: 24px;
   height: 24px;
   border-radius: 8px;
@@ -482,12 +546,28 @@ body::before {
   flex: none;
 }
 .sol-mark svg { width: 15px; height: 15px; display: block; }
+.cg-mark { color: #9ae63e; background: rgba(141, 198, 63, 0.14); border-color: rgba(190, 242, 100, 0.24); }
+.cg-mark svg { width: 16px; height: 16px; display: block; }
+
 .card-solana .head-badge {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.18);
   color: #e9d5ff;
 }
 .card-solana .hero-sub { color: #cbd5e1; }
+.card-solana .fine { color: #cbd5e1; }
+.card-solana .mpill {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+}
+.card-solana .mpill .ico { color: #d8b4fe; }
+.card-solana .mpill.teal {
+  background: rgba(20, 241, 149, 0.16);
+  border-color: rgba(20, 241, 149, 0.28);
+  color: #a7f3d0;
+}
+.card-solana .mpill.teal .ico { color: #34d399; }
 .card-solana .pulse-box {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.14);
@@ -508,6 +588,74 @@ body::before {
   background: rgba(255, 255, 255, 0.20);
   border-color: rgba(20, 241, 149, 0.55);
 }
+
+.card-coingecko .head-badge {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(190, 242, 100, 0.24);
+  color: #d9f99d;
+}
+.card-coingecko .desc { color: #d1fae5; }
+.card-coingecko .fine { color: #a7f3d0; }
+.card-coingecko input.wallet {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+.card-coingecko input.wallet:focus {
+  border-color: #8dc63f;
+  box-shadow: 0 0 0 4px rgba(141, 198, 63, 0.28);
+}
+.card-coingecko .field .btn {
+  background: linear-gradient(135deg, #8dc63f 0%, #4ade80 100%);
+  color: #052e16;
+  box-shadow: 0 6px 16px rgba(141, 198, 63, 0.28);
+}
+.card-coingecko .preset-label { color: #bef264; }
+.card-coingecko .preset-btn {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #f0fdf4;
+}
+.card-coingecko .preset-btn:hover {
+  background: rgba(255, 255, 255, 0.19);
+  border-color: rgba(141, 198, 63, 0.65);
+}
+.card-coingecko .watch-head { border-top-color: rgba(255, 255, 255, 0.15); }
+.card-coingecko .watch-title { color: #d9f99d; }
+.card-coingecko .rows .row { border-top-color: rgba(255, 255, 255, 0.11); }
+.card-coingecko .row.tap:hover { background: rgba(255, 255, 255, 0.08); }
+.card-coingecko .row.tap:active { background: rgba(255, 255, 255, 0.13); }
+.card-coingecko .t1,
+.card-coingecko .sig-types li { color: #f8fafc; }
+.card-coingecko .t1-sub,
+.card-coingecko .t2,
+.card-coingecko .chev { color: #bbf7d0; }
+.card-coingecko .mpill {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #dcfce7;
+}
+.card-coingecko .mpill .ico { color: #bef264; }
+.card-coingecko .chip.up { background: rgba(141, 198, 63, 0.24); color: #d9f99d; }
+.card-coingecko .chip.down { background: rgba(248, 113, 113, 0.24); color: #fecaca; }
+.card-coingecko .chip.flat { background: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
+.card-coingecko .watch-row-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #ecfccb;
+}
+.card-coingecko .watch-row-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(190, 242, 100, 0.55);
+  color: #d9f99d;
+}
+.card-coingecko .watch-row-btn.is-saved {
+  background: rgba(141, 198, 63, 0.28);
+  border-color: rgba(190, 242, 100, 0.50);
+  color: #d9f99d;
+}
+.card-coingecko .tag { background: rgba(56, 189, 248, 0.20); color: #bae6fd; }
+.card-coingecko .tag.t-vol { background: rgba(192, 132, 252, 0.24); color: #e9d5ff; }
+.card-coingecko .tag.t-new { background: rgba(141, 198, 63, 0.26); color: #d9f99d; }
 
 /* ---------------- Rows ---------------- */
 
