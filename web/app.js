@@ -15,6 +15,7 @@ const REFRESH_MS = 60_000;
 const SOLANA_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const RECENT_WALLETS_KEY = "coincast_recent_wallets_v1";
 const WATCHLIST_KEY = "coincast_watchlist_v1";
+const WATCH_ALERTS_KEY = "coincast_watch_alerts_v1";
 
 const WALLET_PRESETS = [
   { label: "xStocks Whale", address: "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs" },
@@ -70,6 +71,10 @@ const SVG_PATHS = {
   bookmarkFill: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z" fill="currentColor"/>',
   share: '<circle cx="18" cy="5" r="2.8"/><circle cx="6" cy="12" r="2.8"/><circle cx="18" cy="19" r="2.8"/><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"/>',
   swap: '<path d="M7 16V4m0 0L3 8m4-4 4 4"/><path d="M17 8v12m0 0 4-4m-4 4-4-4"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  bellRing: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/><path d="M22 8c0-2.3-.8-4.3-2-6"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
 };
 
 function svgIcon(name, size = "", title = "") {
@@ -760,6 +765,94 @@ function cgWatermarkHtml() {
   return '<span class="card-wm card-wm-cg" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
 }
 
+const watchAlertBaseline = Object.create(null);
+
+function getWatchAlertPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WATCH_ALERTS_KEY) || "{}");
+    return {
+      enabled: Boolean(raw.enabled),
+      thresholdPct: Number(raw.thresholdPct) > 0 ? Number(raw.thresholdPct) : 5,
+    };
+  } catch {
+    return { enabled: false, thresholdPct: 5 };
+  }
+}
+
+function setWatchAlertPrefs(prefs) {
+  try { localStorage.setItem(WATCH_ALERTS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
+}
+
+function buildWatchlistTelegramHref(items, liveByKey = {}) {
+  const originUrl = location.origin;
+  if (!items.length) {
+    return "https://t.me/share/url?url=" + encodeURIComponent(originUrl) + "&text=" + encodeURIComponent("CoinCast — Solana Market Weather & Pre-Buy Token Safety Radar");
+  }
+  const lines = items.slice(0, 8).map((item) => {
+    const key = watchItemKey(item);
+    const live = liveByKey[key] || item;
+    if (item.kind === "nft") {
+      const floor = live.floor_price_usd != null ? "Floor " + fmtUsd(live.floor_price_usd) : "NFT";
+      return "• " + (live.name || item.name) + ": " + floor;
+    }
+    const pr = live.price_usd != null ? fmtPrice(live.price_usd) : "";
+    const chg = live.change_24h_pct != null ? " (" + chipText(live.change_24h_pct) + ")" : "";
+    return "• " + (live.symbol || item.symbol) + (pr ? ": " + pr : "") + chg;
+  });
+  const text = "CoinCast Watchlist Digest:\n" + lines.join("\n");
+  return "https://t.me/share/url?url=" + encodeURIComponent(originUrl) + "&text=" + encodeURIComponent(text);
+}
+
+function evaluateWatchAlerts(items, liveByKey) {
+  const prefs = getWatchAlertPrefs();
+  for (const item of items) {
+    if (item.kind === "nft") continue;
+    const live = liveByKey[item.address];
+    if (!live || live.price_usd == null) continue;
+    const prev = watchAlertBaseline[item.address];
+    if (!prev) {
+      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      continue;
+    }
+    if (!prefs.enabled) {
+      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      continue;
+    }
+    const pctMove = prev.price > 0 ? ((live.price_usd - prev.price) / prev.price) * 100 : 0;
+    const liqDrop = prev.liq > 0 && live.reserve_in_usd != null
+      ? ((live.reserve_in_usd - prev.liq) / prev.liq) * 100
+      : 0;
+    let alertMsg = null;
+    if (Math.abs(pctMove) >= prefs.thresholdPct) {
+      alertMsg = (live.symbol || item.symbol) + " moved " + (pctMove >= 0 ? "+" : "") + pctMove.toFixed(1) + "% (" + fmtPrice(live.price_usd) + ")";
+    } else if (liqDrop <= -20) {
+      alertMsg = (live.symbol || item.symbol) + " pool liquidity dropped " + liqDrop.toFixed(1) + "% (" + fmtUsd(live.reserve_in_usd) + ")";
+    }
+    if (alertMsg) {
+      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      toast("Alert: " + alertMsg);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification("CoinCast Watchlist Alert", { body: alertMsg, icon: "/coingecko-logo.png" }); } catch { /* ignore */ }
+      }
+    }
+  }
+}
+
+function watchToolsHtml(items, liveByKey = {}) {
+  const prefs = getWatchAlertPrefs();
+  const tgHref = buildWatchlistTelegramHref(items, liveByKey);
+  return '<div class="watch-tools">' +
+    '<button type="button" id="watch-alert-toggle" class="btn ghost xs' + (prefs.enabled ? " is-active" : "") + '" aria-pressed="' + (prefs.enabled ? "true" : "false") + '" title="Notify on ±' + prefs.thresholdPct + '% price move or >20% liquidity drop">' +
+      svgIcon(prefs.enabled ? "bellRing" : "bell", "sm") + (prefs.enabled ? "Alerts ±" + prefs.thresholdPct + "%" : "Alerts Off") +
+    "</button>" +
+    (items.length
+      ? '<a id="watch-tg-digest" class="btn ghost xs" href="' + esc(tgHref) + '" target="_blank" rel="noopener" title="Send Watchlist digest to Telegram">' +
+          svgIcon("send", "sm") + "Telegram" +
+        "</a>"
+      : "") +
+  "</div>";
+}
+
 function safetyScannerCardHtml() {
   const presets = TOKEN_PRESETS.map((p) =>
     '<button type="button" class="preset-btn" data-gem-addr="' + esc(p.address) + '">' +
@@ -778,30 +871,31 @@ function safetyScannerCardHtml() {
         "</div>" +
       "</form>" +
       '<div class="preset-row"><span class="preset-label">Quick check:</span>' + presets + "</div>" +
-      '<div class="watch-head"><span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + watched.length + ")</span></div>" +
+      '<div class="watch-head"><span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + watched.length + ")</span>" + watchToolsHtml(watched) + "</div>" +
       '<div id="watchlist-box">' + watchlistRowsHtml(watched) + "</div>" +
     "</section>"
   );
 }
 
-async function refreshWatchlistBox() {
-  const box = $("#watchlist-box");
-  if (!box) return;
+async function refreshWatchlistBox(backgroundOnly = false) {
   const items = getWatchlist();
-  const titleEl = $(".watch-title");
-  if (titleEl) titleEl.innerHTML = svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + items.length + ")";
+  const box = $("#watchlist-box");
+  if (!box && !backgroundOnly) return;
+  const headEl = $(".watch-head");
+  if (headEl && !items.length) {
+    headEl.innerHTML = '<span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (0)</span>" + watchToolsHtml([]);
+  }
   if (!items.length) {
-    box.innerHTML = watchlistRowsHtml([]);
+    if (box) box.innerHTML = watchlistRowsHtml([]);
     return;
   }
-  box.innerHTML = watchlistRowsHtml(items);
+  if (box) box.innerHTML = watchlistRowsHtml(items);
   const addrs = items.filter((x) => x.kind !== "nft").map((x) => x.address).slice(0, 30);
   const hasNfts = items.some((x) => x.kind === "nft");
   const [multi, nftsLive] = await Promise.all([
     addrs.length ? fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000) : null,
     hasNfts ? ep("nfts", "/api/nfts", 15000) : null,
   ]);
-  if (!$("#watchlist-box")) return;
   const liveByKey = {};
   if (multi && Array.isArray(multi.tokens)) {
     for (const t of multi.tokens) {
@@ -813,8 +907,15 @@ async function refreshWatchlistBox() {
       if (c.id) liveByKey["nft:" + c.id] = c;
     }
   }
-  $("#watchlist-box").innerHTML = watchlistRowsHtml(getWatchlist(), liveByKey);
-  scheduleCardDepth();
+  const latestItems = getWatchlist();
+  evaluateWatchAlerts(latestItems, liveByKey);
+  if ($(".watch-head")) {
+    $(".watch-head").innerHTML = '<span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + latestItems.length + ")</span>" + watchToolsHtml(latestItems, liveByKey);
+  }
+  if ($("#watchlist-box")) {
+    $("#watchlist-box").innerHTML = watchlistRowsHtml(latestItems, liveByKey);
+    scheduleCardDepth();
+  }
 }
 
 async function loadHome() {
@@ -1578,6 +1679,153 @@ function safetyVerdictHtml(d) {
 }
 
 let activeTokenData = null;
+let activeSwapQuote = null;
+let swapQuoteSeq = 0;
+
+async function refreshInAppSwapQuote() {
+  const box = $("#swap-quote-box");
+  const input = $("#swap-sol-amount");
+  const btn = $("#swap-exec-btn");
+  if (!box || !input || !activeTokenData || !activeTokenData.address) return;
+
+  const amt = Number(input.value);
+  if (!Number.isFinite(amt) || amt <= 0) {
+    activeSwapQuote = null;
+    box.innerHTML = '<span>Enter a valid SOL amount (e.g. 0.1).</span>';
+    if (btn) btn.disabled = true;
+    return;
+  }
+
+  const seq = ++swapQuoteSeq;
+  activeSwapQuote = null;
+  if (btn) btn.disabled = true;
+  box.innerHTML = '<span>Fetching live Jupiter route for ' + numID(amt, 0, 4) + ' SOL…</span>';
+
+  const q = await fetchApi(
+    "/api/swap/quote?outputMint=" + encodeURIComponent(activeTokenData.address) + "&amountSol=" + encodeURIComponent(amt),
+    12000,
+  );
+  if (seq !== swapQuoteSeq || !$("#swap-quote-box")) return;
+
+  if (!q || !q.quote_response) {
+    box.innerHTML = '<span style="color:var(--red-deep)">No liquid swap route found for this amount right now.</span>';
+    return;
+  }
+
+  activeSwapQuote = q;
+  if (btn) btn.disabled = false;
+
+  const sym = esc(dash(activeTokenData.symbol, "TOKEN"));
+  const estUi = q.out_ui_amount != null
+    ? "~" + fmtBalance(q.out_ui_amount) + " " + sym
+    : "~" + fmtCompact(Number(q.out_raw)) + " raw units";
+  const routeStr = Array.isArray(q.routes) && q.routes.length ? q.routes.slice(0, 3).join(" → ") : "Jupiter Best Route";
+  const impact = Number(q.price_impact_pct || 0);
+  const impactStr = impact < 0.01 ? "<0.01%" : numID(impact, 2, 2) + "%";
+  const highImpact = impact >= 2;
+  const feeTag = q.platform_fee_bps > 0 ? ' · Fee ' + (q.platform_fee_bps / 100).toFixed(2) + "%" : "";
+
+  box.innerHTML =
+    '<div class="swap-quote-main">' +
+      '<span>You receive</span>' +
+      '<span class="swap-quote-out">' + estUi + "</span>" +
+    "</div>" +
+    '<div class="swap-quote-meta">' +
+      '<span>Route: ' + esc(routeStr) + "</span>" +
+      '<span>·</span>' +
+      '<span style="' + (highImpact ? "color:var(--red-deep);font-weight:700" : "") + '">Impact: ' + impactStr + feeTag + "</span>" +
+    "</div>";
+}
+
+const debouncedSwapQuote = debounce(refreshInAppSwapQuote, 260);
+
+function detectSolanaProvider() {
+  if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
+  if (window.solflare?.isSolflare) return window.solflare;
+  if (window.backpack?.solana) return window.backpack.solana;
+  if (window.solana) return window.solana;
+  return null;
+}
+
+async function executeInAppSwap() {
+  if (!activeTokenData || !activeTokenData.address) return;
+  const jupFallback = "https://jup.ag/swap/SOL-" + encodeURIComponent(activeTokenData.address);
+  const provider = detectSolanaProvider();
+  if (!provider) {
+    toast("No browser wallet found — opening pre-filled Jupiter Swap");
+    window.open(jupFallback, "_blank", "noopener");
+    return;
+  }
+  if (!activeSwapQuote || !activeSwapQuote.quote_response) {
+    toast("Wait for live swap quote first.");
+    return;
+  }
+
+  const btn = $("#swap-exec-btn");
+  const origHtml = btn ? btn.innerHTML : "";
+  try {
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = "Connecting wallet…";
+    }
+    const resp = await provider.connect();
+    const pubkey = (resp && resp.publicKey ? resp.publicKey : provider.publicKey)?.toString();
+    if (!pubkey) throw new Error("Wallet public key unavailable.");
+
+    if (btn) btn.innerHTML = "Building Jupiter transaction…";
+    const buildRes = await fetch("/api/swap/tx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userPublicKey: pubkey,
+        quoteResponse: activeSwapQuote.quote_response,
+      }),
+    });
+    const buildJson = await buildRes.json().catch(() => null);
+    if (!buildRes.ok || !buildJson?.swap_transaction) {
+      throw new Error(buildJson?.error?.message || "Could not build swap transaction.");
+    }
+
+    if (btn) btn.innerHTML = "Confirm in wallet…";
+    const rawBytes = Uint8Array.from(atob(buildJson.swap_transaction), (c) => c.charCodeAt(0));
+    let signature = null;
+    if (typeof provider.request === "function") {
+      try {
+        const resReq = await provider.request({
+          method: "signAndSendTransaction",
+          params: { message: buildJson.swap_transaction },
+        });
+        signature = resReq?.signature || resReq;
+      } catch {
+        // Fall through if provider expects VersionedTransaction or external handoff
+      }
+    }
+    if (!signature && window.solanaWeb3?.VersionedTransaction) {
+      const vtx = window.solanaWeb3.VersionedTransaction.deserialize(rawBytes);
+      const signed = await provider.signAndSendTransaction(vtx);
+      signature = signed?.signature || signed;
+    }
+    if (!signature) {
+      toast("Opening Jupiter to finalize signature…");
+      window.open(jupFallback, "_blank", "noopener");
+      return;
+    }
+
+    toast("Swap submitted on Solana!");
+    const box = $("#swap-quote-box");
+    if (box) {
+      box.innerHTML +=
+        '<div style="margin-top:4px"><a href="https://solscan.io/tx/' + esc(String(signature)) + '" target="_blank" rel="noopener" style="color:var(--blue);font-weight:700">View transaction on Solscan →</a></div>';
+    }
+  } catch (err) {
+    toast(err?.message || "Swap cancelled or failed.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
 
 function tokenDetailHtml(d) {
   activeTokenData = d;
@@ -1628,6 +1876,43 @@ function tokenDetailHtml(d) {
     ? '<div class="dl-row" style="margin-top:8px"><span class="stat-l">' + svgIcon("layers", "sm") + 'Asset Issuer</span><span class="stat-v"><span class="flag f-rwa">RWA · ' + esc(dash(d.rwa.issuer, d.rwa.name)) + "</span></span></div>"
     : "";
 
+  const isNativeSol = d.address === "So11111111111111111111111111111111111111112" || d.address === "11111111111111111111111111111111";
+  const blinkUrl = location.origin + "/blink/" + d.address;
+  const verdictObj = computeSafetyVerdict(d);
+  const tgSummary = (d.name || d.symbol || "Token") + " (" + (d.symbol || "?") + ") — " +
+    (verdictObj ? verdictObj.title : "Safety Check") +
+    (d.price_usd != null ? " · " + fmtPrice(d.price_usd) : "") +
+    (d.reserve_in_usd != null ? " · Liq " + fmtUsd(d.reserve_in_usd) : "");
+  const tgHref = "https://t.me/share/url?url=" + encodeURIComponent(blinkUrl) + "&text=" + encodeURIComponent(tgSummary);
+  const blockedSwap = Boolean(d.safety && d.safety.is_honeypot);
+
+  const swapPanelHtml = !isNativeSol
+    ? '<div id="inapp-swap-panel" class="swap-panel" hidden>' +
+        '<div class="swap-head">' +
+          '<span>' + svgIcon("swap", "sm") + "Instant Swap · Routed by Jupiter</span>" +
+          '<span class="mpill">1% max slippage</span>' +
+        "</div>" +
+        (verdictObj && verdictObj.cls === "v-storm"
+          ? '<div class="swap-warn">' + svgIcon("alertTriangle", "sm") + "<span>High-risk safety flags detected below. Double-check liquidity and authorities before swapping.</span></div>"
+          : "") +
+        (blockedSwap
+          ? '<div class="swap-warn">' + svgIcon("flame", "sm") + "<span>Swap disabled in CoinCast because honeypot risk was flagged for this token.</span></div>"
+          : '<div class="swap-input-row">' +
+              '<div class="swap-field">' +
+                '<input type="number" id="swap-sol-amount" value="0.1" min="0.001" max="100" step="any" inputmode="decimal" aria-label="Amount in SOL">' +
+                '<span class="swap-unit">SOL</span>' +
+              "</div>" +
+              '<div class="swap-presets">' +
+                '<button type="button" class="preset-btn is-on" data-swap-amt="0.1">0.1</button>' +
+                '<button type="button" class="preset-btn" data-swap-amt="0.5">0.5</button>' +
+                '<button type="button" class="preset-btn" data-swap-amt="1">1 SOL</button>' +
+              "</div>" +
+            "</div>" +
+            '<div id="swap-quote-box" class="swap-quote"><span>Enter SOL amount to preview Jupiter route…</span></div>' +
+            '<button type="button" id="swap-exec-btn" class="btn swap-submit" disabled>' + svgIcon("wallet", "sm") + "Sign &amp; Swap " + sym + "</button>") +
+      "</div>"
+    : "";
+
   const linkBtn = (href, icon, txt) =>
     href ? '<a class="dl-link" href="' + esc(href) + '" target="_blank" rel="noopener">' + svgIcon(icon, "sm") + txt + "</a>" : "";
 
@@ -1636,13 +1921,20 @@ function tokenDetailHtml(d) {
     '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
       '<div class="dl-name"><div class="mpills">' + (metaPills || '<span class="mpill">Solana SPL</span>') + "</div></div></div>" +
     '<div class="sheet-actions">' +
+      (!isNativeSol
+        ? '<button type="button" id="swap-panel-toggle" class="btn sm">' + svgIcon("swap", "sm") + "Swap in App</button>"
+        : "") +
       '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
         svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
       "</button>" +
-      '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(shareUrl) + '" data-copy-msg="Share link copied">' +
-        svgIcon("share", "sm") + "Share Check" +
+      '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(blinkUrl) + '" data-copy-msg="Solana Blink URL copied">' +
+        svgIcon("bolt", "sm") + "Copy Blink" +
       "</button>" +
+      '<a class="btn ghost sm" href="' + esc(tgHref) + '" target="_blank" rel="noopener">' +
+        svgIcon("send", "sm") + "Telegram" +
+      "</a>" +
     "</div>" +
+    swapPanelHtml +
     '<div class="dl-grid">' +
       statTile("Price", fmtPrice(d.price_usd)) +
       statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
@@ -1828,6 +2120,48 @@ function bindEvents() {
   });
 
   document.addEventListener("click", (e) => {
+    const swapToggleBtn = e.target.closest("#swap-panel-toggle");
+    if (swapToggleBtn) {
+      const panel = $("#inapp-swap-panel");
+      if (panel) {
+        panel.hidden = !panel.hidden;
+        swapToggleBtn.classList.toggle("is-active", !panel.hidden);
+        if (!panel.hidden) refreshInAppSwapQuote();
+      }
+      return;
+    }
+
+    const swapAmtBtn = e.target.closest("[data-swap-amt]");
+    if (swapAmtBtn) {
+      const input = $("#swap-sol-amount");
+      if (input) {
+        input.value = swapAmtBtn.dataset.swapAmt;
+        $$("[data-swap-amt]").forEach((b) => b.classList.toggle("is-on", b === swapAmtBtn));
+        refreshInAppSwapQuote();
+      }
+      return;
+    }
+
+    if (e.target.closest("#swap-exec-btn")) {
+      executeInAppSwap();
+      return;
+    }
+
+    const alertToggleBtn = e.target.closest("#watch-alert-toggle");
+    if (alertToggleBtn) {
+      const cur = getWatchAlertPrefs();
+      const next = { ...cur, enabled: !cur.enabled };
+      setWatchAlertPrefs(next);
+      if (next.enabled && "Notification" in window && Notification.permission === "default") {
+        Notification.requestPermission().catch(() => {});
+      }
+      toast(next.enabled
+        ? "Watchlist Alerts ON (±" + next.thresholdPct + "% move or >20% liq drop)"
+        : "Watchlist Alerts paused");
+      refreshWatchlistBox();
+      return;
+    }
+
     const watchBtn = e.target.closest("#watch-toggle");
     if (watchBtn && activeTokenData) {
       const added = toggleWatchlistItem(activeTokenData);
@@ -1891,6 +2225,13 @@ function bindEvents() {
     }
 
     if (e.target.closest("#sheet-close") || e.target === $("#sheet-backdrop")) closeSheet();
+  });
+
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "swap-sol-amount") {
+      $$("[data-swap-amt]").forEach((b) => b.classList.toggle("is-on", b.dataset.swapAmt === e.target.value));
+      debouncedSwapQuote();
+    }
   });
 
   document.addEventListener("keydown", (e) => {
@@ -2081,6 +2422,9 @@ function init() {
     Object.keys(epCache).forEach((k) => { epCache[k].force = true; });
     pfTs = 0;
     LOADERS[state.tab]();
+    if (state.tab !== "home" && getWatchAlertPrefs().enabled) {
+      refreshWatchlistBox(true);
+    }
   }, REFRESH_MS);
 
   const app = $("#app");

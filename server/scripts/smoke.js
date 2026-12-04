@@ -179,6 +179,26 @@ async function hit(label, path, check, expectedStatus = 200) {
     return null;
   }, 400));
 
+  results.push(await hit('solana actions manifest', '/actions.json', (b) => {
+    if (!Array.isArray(b?.rules) || !b.rules.length) return 'rules array missing in /actions.json';
+    b.sample = { ...b };
+    return null;
+  }));
+
+  results.push(await hit('solana blink metadata (BONK)', '/api/actions/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', (b) => {
+    if (b?.type !== 'action' || !b?.title || !b?.description) return `invalid ActionGetResponse: ${clip(b, 120)}`;
+    if (!Array.isArray(b?.links?.actions) || !b.links.actions.length) return 'links.actions missing on BONK blink';
+    b.sample = { title: b.title, label: b.label, actions: b.links.actions.length };
+    return null;
+  }));
+
+  results.push(await hit('jupiter swap quote (BONK)', '/api/swap/quote?outputMint=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263&amountSol=0.1', (b) => {
+    if (!b?.out_raw || !(Number(b.out_raw) > 0)) return `missing out_raw in quote: ${clip(b, 120)}`;
+    if (!b?.quote_response?.outAmount) return 'quote_response missing';
+    b.sample = { in_sol: b.in_sol, out_ui_amount: b.out_ui_amount, routes: b.routes, impact: b.price_impact_pct };
+    return null;
+  }));
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);
   process.exit(passed === results.length ? 0 : 1);

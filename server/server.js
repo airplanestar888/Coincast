@@ -30,6 +30,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const cacheLib = require('./cache');
 const cg = require('./coingecko');
+const actions = require('./solana_actions');
 
 const PORT = Number(process.env.PORT) || 8140;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -94,11 +95,52 @@ app.use(express.json({ limit: MAX_BODY }));
 // Read-only public data: letting another origin (a preview deploy) fetch it is
 // harmless and keeps the frontend deployable separately from this proxy.
 app.use('/api', (req, res, next) => {
-  res.set('Access-Control-Allow-Origin', '*');
-  res.set('Access-Control-Allow-Methods', 'GET,OPTIONS');
-  res.set('Access-Control-Allow-Headers', 'Content-Type');
+  res.set(actions.ACTIONS_CORS_HEADERS);
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
+});
+
+function requestOrigin(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${req.get('host')}`;
+}
+
+async function getTokenCached(address) {
+  const key = `token:${address}`;
+  const now = Date.now();
+  const hit = cache.get(key, now);
+  if (hit) return hit.value;
+  const data = await cg.getToken(address);
+  cache.set(key, data, cacheLib.DEFAULT_TTL_MS, now);
+  return data;
+}
+
+async function getTokenDecimalsCached(address) {
+  const mint = actions.normalizeMint(address);
+  if (mint === actions.WSOL_MINT) return 9;
+  const key = `decimals:${mint}`;
+  const now = Date.now();
+  const hit = cache.get(key, now);
+  if (hit) return hit.value;
+  try {
+    const multi = await cg.getTokensMulti([mint]);
+    const dec = multi?.tokens?.[0]?.decimals ?? null;
+    if (Number.isFinite(dec)) cache.set(key, dec, 3_600_000, now);
+    return dec;
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------ Solana Actions (actions.json) ----------------- */
+
+app.options('/actions.json', (req, res) => {
+  res.set(actions.ACTIONS_CORS_HEADERS).sendStatus(204);
+});
+
+app.get('/actions.json', (req, res) => {
+  res.set(actions.ACTIONS_CORS_HEADERS);
+  res.json(actions.getActionsJson());
 });
 
 /* ------------------------------ API routes ------------------------------ */
@@ -121,6 +163,11 @@ app.get('/api', (req, res) => {
       '/api/rwas': 'Tokenized RWA issuers flattened into a Solana address index',
       '/api/tokens/multi?addresses=<csv>': 'Batch token metadata (logos, names) for up to 30 Solana addresses',
       '/api/token/:address/chart': 'Per-token OHLCV candles (4h bars, ~7 days) from the most liquid pool',
+      '/api/swap/quote?outputMint=<mint>&amountSol=<sol>': 'Live Jupiter SOL->token quote + route & impact',
+      'POST /api/swap/tx': 'Build unsigned Jupiter VersionedTransaction for wallet signing',
+      '/actions.json': 'Solana Actions / Blinks routing manifest',
+      'GET|POST /api/actions/token/:address': 'Solana Blink pre-buy safety check + Jupiter swap action',
+      '/api/alerts/status': 'Server alert capabilities & platform fee configuration',
       '/api/health': 'Key + upstream status',
     },
     cache_ttl_seconds: Math.round(cacheLib.DEFAULT_TTL_MS / 1000),
@@ -219,6 +266,153 @@ app.get('/api/token/:address/chart', (req, res, next) => {
   return cached(`token-chart:${address}`, cacheLib.DEFAULT_TTL_MS, () => cg.getTokenChart(address))(req, res, next);
 });
 
+/* ------------------- Jupiter In-App Swap & Solana Blinks ---------------- */
+
+app.get('/api/swap/quote', async (req, res, next) => {
+  const outputMint = String(req.query.outputMint ?? '').trim();
+  const amountSol = req.query.amountSol ?? req.query.amount ?? '0.1';
+  const slippageBps = req.query.slippageBps ?? '100';
+  if (!SOLANA_ADDRESS.test(outputMint)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Provide a valid Solana outputMint address.' },
+    });
+  }
+  try {
+    const decimals = await getTokenDecimalsCached(outputMint);
+    const quote = await actions.fetchJupiterQuote({
+      outputMint,
+      amountSol,
+      slippageBps,
+      outputDecimals: decimals,
+    });
+    res.json({ ...quote, meta: { cached: false, served_at: new Date().toISOString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/swap/tx', async (req, res, next) => {
+  const userPublicKey = String(req.body?.userPublicKey ?? '').trim();
+  const quoteResponse = req.body?.quoteResponse;
+  if (!SOLANA_ADDRESS.test(userPublicKey)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ADDRESS', message: 'Provide a valid Solana userPublicKey.' },
+    });
+  }
+  try {
+    const tx = await actions.buildJupiterSwapTx({ quoteResponse, userPublicKey });
+    res.json({ ...tx, meta: { served_at: new Date().toISOString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/actions/token/:address', async (req, res) => {
+  const address = String(req.params.address ?? '').trim();
+  if (!SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({ message: 'Invalid Solana token mint address.' });
+  }
+  try {
+    const token = await getTokenCached(address);
+    res.json(actions.buildTokenActionGetResponse(token, requestOrigin(req)));
+  } catch (err) {
+    res.status(err.status >= 400 && err.status < 600 ? err.status : 502).json({
+      message: 'Token safety data is temporarily unavailable. Please try again.',
+    });
+  }
+});
+
+app.post('/api/actions/token/:address', async (req, res) => {
+  const address = String(req.params.address ?? '').trim();
+  const account = String(req.body?.account ?? '').trim();
+  const amountSol = Number(req.query.amount ?? '0.1');
+  if (!SOLANA_ADDRESS.test(address)) {
+    return res.status(400).json({ message: 'Invalid Solana token mint address.' });
+  }
+  if (!SOLANA_ADDRESS.test(account)) {
+    return res.status(400).json({ message: 'Provide a valid Solana wallet account in the Action POST body.' });
+  }
+  try {
+    const [token, decimals] = await Promise.all([
+      getTokenCached(address),
+      getTokenDecimalsCached(address),
+    ]);
+    const verdict = actions.summarizeTokenSafety(token);
+    if (verdict.blocked) {
+      return res.status(400).json({ message: 'Swap blocked: CoinCast detected honeypot risk on this token.' });
+    }
+    const quote = await actions.fetchJupiterQuote({
+      outputMint: address,
+      amountSol,
+      slippageBps: 100,
+      outputDecimals: decimals,
+    });
+    const swap = await actions.buildJupiterSwapTx({
+      quoteResponse: quote.quote_response,
+      userPublicKey: account,
+    });
+    const sym = token?.symbol || 'tokens';
+    const est = quote.out_ui_amount != null
+      ? `~${quote.out_ui_amount.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${sym}`
+      : sym;
+    res.json({
+      type: 'transaction',
+      transaction: swap.swap_transaction,
+      message: `Swap ${quote.in_sol} SOL → ${est} (${verdict.badge} · CoinGecko + Jupiter)`,
+    });
+  } catch (err) {
+    res.status(err.status >= 400 && err.status < 600 ? err.status : 502).json({
+      message: err.message || 'Unable to build swap transaction right now.',
+    });
+  }
+});
+
+/* -------------------------- Alerts Status / Bot ------------------------- */
+
+app.get('/api/alerts/status', (req, res) => {
+  const { feeBps } = actions.getPlatformFeeConfig();
+  res.json({
+    telegram_bot_configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+    platform_fee_bps: feeBps,
+  });
+});
+
+app.post('/api/alerts/telegram', async (req, res, next) => {
+  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!botToken) {
+    return res.status(400).json({
+      error: {
+        code: 'BOT_NOT_CONFIGURED',
+        message: 'TELEGRAM_BOT_TOKEN is not set on this server — use 1-click Telegram share.',
+      },
+    });
+  }
+  const chatId = String(req.body?.chatId ?? '').trim();
+  const text = String(req.body?.text ?? '').trim().slice(0, 3500);
+  if (!/^@?[A-Za-z0-9_-]{3,64}$/.test(chatId) || !text) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ALERT_PAYLOAD', message: 'Provide valid chatId and alert text.' },
+    });
+  }
+  try {
+    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: false }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const tgBody = await tgRes.json().catch(() => null);
+    if (!tgRes.ok || !tgBody?.ok) {
+      return res.status(400).json({
+        error: { code: 'TELEGRAM_REJECTED', message: tgBody?.description || 'Telegram API rejected the message.' },
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: { code: 'NOT_FOUND', message: `Endpoint ${req.originalUrl} does not exist. Check GET /api.` } });
 });
@@ -227,6 +421,17 @@ app.use('/api', (req, res) => {
 
 const hasWeb = fs.existsSync(path.join(WEB_DIR, 'index.html'));
 if (hasWeb) {
+  app.get('/blink/:address', async (req, res) => {
+    const address = String(req.params.address ?? '').trim();
+    res.set(actions.ACTIONS_CORS_HEADERS);
+    const baseHtml = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+    if (!SOLANA_ADDRESS.test(address)) {
+      return res.type('html').send(baseHtml);
+    }
+    const token = await getTokenCached(address).catch(() => null);
+    res.type('html').send(actions.renderBlinkHtml(baseHtml, token, requestOrigin(req)));
+  });
+
   app.use(express.static(WEB_DIR, { extensions: ['html'] }));
   // Client-side routes fall back to index.html, API routes never do.
   app.get('*', (req, res, next) => {

@@ -9,11 +9,13 @@ which Solana NFT collections are heating up.
 
 ## What it does
 
-- **Pre-buy token safety scanner & watchlist** — paste any Solana token
-  mint address (or share `#token:<mint>` links) to get an instant plain-language
-  **Safety Verdict** (`Clear Forecast`, `Proceed with Caution`, `Storm Warning`),
-  24h buy/sell pressure, save tokens to a live Watchlist powered by
-  `/api/tokens/multi`, and jump to Solscan, GeckoTerminal, or Jupiter.
+- **Pre-buy token safety scanner, In-App Swap & Watchlist Alerts** — paste any
+  Solana token mint address (or share `/blink/<mint>` / `#token:<mint>` links)
+  to get an instant plain-language **Safety Verdict** (`Clear Forecast`,
+  `Proceed with Caution`, `Storm Warning`), 24h buy/sell pressure, preview live
+  **Jupiter Swap** routes & swap SOL → token directly in-app, save tokens & NFTs
+  to a live Watchlist with 1-click **Browser Push / Liquidity Drop Alerts**, and
+  share digests to Telegram.
 - **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
   sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
@@ -98,8 +100,18 @@ keys target `api.coingecko.com` and are not supported by this proxy as-is.
   metadata (`mint_authority`, `freeze_authority`, holders, GT score) for any
   pasted Solana address, URL `#<address>`, or optional read-only Phantom
   public-key connect.
-- Completely read-only by design — no transaction signing or private keys, so
-  someone new to crypto can inspect wallets and tokens safely.
+- **Solana Actions & Blinks (`actions.json` + `/api/actions/token/:address`)** —
+  any `/blink/<mint>` URL conforms to the Solana Actions v2.2 spec, pairing
+  CoinGecko's token safety verdict with safety-gated `0.1 SOL` / `0.5 SOL` /
+  custom SOL Jupiter `VersionedTransaction` swap actions (automatically blocking
+  flagged honeypots).
+- **In-App Jupiter Swap (`/api/swap/quote` + `POST /api/swap/tx`)** — live
+  on-chain route quotes, price impact checks, optional platform referral fee
+  support (`JUPITER_FEE_BPS` / `JUPITER_FEE_ACCOUNT`), and wallet signing via
+  Phantom / Solflare / Backpack (with automatic fallback to pre-filled Jupiter).
+- **Read-only inspection by default** — browsing market weather, safety scans,
+  and Wallet Radar never requires connecting a wallet; signing only happens if a
+  user explicitly clicks `Sign & Swap`.
 
 ## Run it
 
@@ -116,7 +128,7 @@ npm install
 npm start            # http://localhost:8140
 
 # 3. Check it
-npm run smoke        # hits every endpoint live, 12 checks
+npm run smoke        # hits every endpoint live, 15 checks
 ```
 
 Environment: `COINGECKO_API_KEY` (required), `PORT` (default 8140),
@@ -131,8 +143,9 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
 │   ├── index.html
 │   ├── app.js
 │   └── styles.css
-├── server/               # Backend — Express proxy over CoinGecko
-│   ├── server.js         # routes, cache wrapper, static web/
+├── server/               # Backend — Express proxy over CoinGecko + Solana Actions
+│   ├── server.js         # routes, cache wrapper, Blink landing, static web/
+│   ├── solana_actions.js # Solana Actions/Blinks v2.2 + Jupiter quote & tx builder
 │   ├── coingecko.js      # all CoinGecko calls + shaping + signal math
 │   ├── cache.js          # 60s TTL cache with stale-if-error
 │   └── scripts/smoke.js  # live endpoint checks

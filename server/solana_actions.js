@@ -1,0 +1,337 @@
+'use strict';
+
+/**
+ * COINCAST — Solana Actions / Blinks & Jupiter Swap Integration
+ *
+ * Implements:
+ * 1. Solana Actions v2.2 spec (`GET /actions.json`, `GET/POST /api/actions/token/:address`)
+ *    combining CoinGecko Pre-Buy Token Safety checks with real Jupiter v1 SOL->Token swaps.
+ * 2. In-app swap quote & unsigned VersionedTransaction builder (`GET /api/swap/quote`,
+ *    `POST /api/swap/tx`) with optional platform referral fee support (`JUPITER_FEE_BPS` +
+ *    `JUPITER_FEE_ACCOUNT`).
+ * 3. Dynamic OpenGraph / Twitter Card HTML injector for `/blink/:address` share links.
+ */
+
+const WSOL_MINT = 'So11111111111111111111111111111111111111112';
+const NATIVE_SOL_SENTINEL = '11111111111111111111111111111111';
+const JUPITER_BASE = (process.env.JUPITER_API_BASE || 'https://lite-api.jup.ag/swap/v1').replace(/\/+$/, '');
+
+const ACTIONS_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Authorization, Content-Encoding, Accept-Encoding, X-Action-Version, X-Blockchain-Ids',
+  'Access-Control-Expose-Headers': 'X-Action-Version, X-Blockchain-Ids',
+  'X-Action-Version': '2.2.1',
+  'X-Blockchain-Ids': 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+};
+
+function normalizeMint(address) {
+  const trimmed = String(address || '').trim();
+  return trimmed === NATIVE_SOL_SENTINEL ? WSOL_MINT : trimmed;
+}
+
+function fmtCompactUsd(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '–';
+  if (Math.abs(v) >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (Math.abs(v) >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+  if (Math.abs(v) >= 1e3) return `$${(v / 1e3).toFixed(1)}K`;
+  if (Math.abs(v) >= 1) return `$${v.toFixed(2)}`;
+  return `$${v.toPrecision(4)}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+function summarizeTokenSafety(token) {
+  const s = token?.safety || null;
+  const liq = Number(token?.reserve_in_usd);
+  const issues = [];
+  let danger = false;
+  let caution = false;
+
+  if (s?.is_honeypot) {
+    danger = true;
+    issues.push('Honeypot risk detected (selling may be blocked)');
+  }
+  if (Number.isFinite(liq) && liq < 5_000) {
+    danger = true;
+    issues.push(`Very low pool liquidity (${fmtCompactUsd(liq)})`);
+  } else if (Number.isFinite(liq) && liq < 25_000) {
+    caution = true;
+    issues.push(`Thin liquidity (${fmtCompactUsd(liq)})`);
+  }
+  if (s?.freeze_authority) {
+    danger = true;
+    issues.push('Freeze authority is still enabled');
+  }
+  if (s?.mint_authority) {
+    caution = true;
+    issues.push('Mint authority is still enabled');
+  }
+  if (Number.isFinite(s?.top_10_holders_pct) && s.top_10_holders_pct > 50) {
+    caution = true;
+    issues.push(`Top 10 wallets hold ${s.top_10_holders_pct.toFixed(1)}%`);
+  }
+  if (Number.isFinite(s?.gt_score) && s.gt_score < 40) {
+    caution = true;
+    issues.push(`Low trust score (${Math.round(s.gt_score)}/100)`);
+  }
+
+  if (danger) {
+    return {
+      level: 'danger',
+      badge: 'Storm Warning (High Risk)',
+      summary: issues.join(' · ') || 'High on-chain risk flags detected.',
+      blocked: Boolean(s?.is_honeypot),
+    };
+  }
+  if (caution) {
+    return {
+      level: 'caution',
+      badge: 'Proceed with Caution',
+      summary: issues.join(' · '),
+      blocked: false,
+    };
+  }
+  return {
+    level: 'safe',
+    badge: 'Clear Forecast',
+    summary: 'Mint & freeze authority disabled, healthy pool liquidity.',
+    blocked: false,
+  };
+}
+
+function getPlatformFeeConfig() {
+  const feeBps = Number(process.env.JUPITER_FEE_BPS) || 0;
+  const feeAccount = String(process.env.JUPITER_FEE_ACCOUNT || '').trim();
+  if (feeBps > 0 && feeBps <= 1000 && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(feeAccount)) {
+    return { feeBps, feeAccount };
+  }
+  return { feeBps: 0, feeAccount: null };
+}
+
+async function fetchJupiterQuote({ outputMint, amountSol, slippageBps = 100, outputDecimals = null }) {
+  const outMint = normalizeMint(outputMint);
+  if (outMint === WSOL_MINT) {
+    const err = new Error('Select a non-SOL token to swap from SOL.');
+    err.status = 400;
+    throw err;
+  }
+  const sol = Number(amountSol);
+  if (!Number.isFinite(sol) || sol < 0.0001 || sol > 1000) {
+    const err = new Error('Swap amount must be between 0.0001 and 1000 SOL.');
+    err.status = 400;
+    throw err;
+  }
+  const lamports = Math.round(sol * 1e9);
+  const slip = Math.min(2000, Math.max(10, Math.round(Number(slippageBps) || 100)));
+  const { feeBps } = getPlatformFeeConfig();
+
+  const url = new URL(`${JUPITER_BASE}/quote`);
+  url.searchParams.set('inputMint', WSOL_MINT);
+  url.searchParams.set('outputMint', outMint);
+  url.searchParams.set('amount', String(lamports));
+  url.searchParams.set('slippageBps', String(slip));
+  if (feeBps > 0) url.searchParams.set('platformFeeBps', String(feeBps));
+
+  const res = await fetch(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(12_000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.outAmount) {
+    const err = new Error(body?.error || body?.message || `No liquid Jupiter route found (${res.status}).`);
+    err.status = res.status >= 400 && res.status < 500 ? 400 : 502;
+    throw err;
+  }
+
+  const outRaw = Number(body.outAmount);
+  const outUi = Number.isFinite(outputDecimals) && outputDecimals !== null
+    ? outRaw / (10 ** outputDecimals)
+    : null;
+  const routes = Array.isArray(body.routePlan)
+    ? [...new Set(body.routePlan.map((p) => p?.swapInfo?.label).filter(Boolean))]
+    : [];
+
+  return {
+    input_mint: WSOL_MINT,
+    output_mint: outMint,
+    in_sol: sol,
+    in_lamports: lamports,
+    out_raw: body.outAmount,
+    out_ui_amount: outUi,
+    output_decimals: outputDecimals,
+    slippage_bps: slip,
+    price_impact_pct: Number.isFinite(Number(body.priceImpactPct)) ? Number(body.priceImpactPct) : 0,
+    routes,
+    platform_fee_bps: feeBps,
+    quote_response: body,
+  };
+}
+
+async function buildJupiterSwapTx({ quoteResponse, userPublicKey }) {
+  if (!quoteResponse || !quoteResponse.outAmount) {
+    const err = new Error('Missing valid quoteResponse.');
+    err.status = 400;
+    throw err;
+  }
+  const { feeAccount } = getPlatformFeeConfig();
+  const payload = {
+    quoteResponse,
+    userPublicKey,
+    wrapAndUnwrapSol: true,
+    dynamicComputeUnitLimit: true,
+    ...(feeAccount ? { feeAccount } : {}),
+  };
+
+  const res = await fetch(`${JUPITER_BASE}/swap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.swapTransaction) {
+    const err = new Error(body?.error || body?.message || `Failed to build swap transaction (${res.status}).`);
+    err.status = res.status >= 400 && res.status < 500 ? 400 : 502;
+    throw err;
+  }
+
+  return {
+    swap_transaction: body.swapTransaction,
+    last_valid_block_height: body.lastValidBlockHeight ?? null,
+  };
+}
+
+function getActionsJson() {
+  return {
+    rules: [
+      { pathPattern: '/blink/*', apiPath: '/api/actions/token/*' },
+      { pathPattern: '/api/actions/token/*', apiPath: '/api/actions/token/*' },
+    ],
+  };
+}
+
+function buildTokenActionGetResponse(token, origin) {
+  const addr = normalizeMint(token.address);
+  const sym = token.symbol || 'TOKEN';
+  const name = token.name || sym;
+  const verdict = summarizeTokenSafety(token);
+  const isSol = addr === WSOL_MINT;
+
+  const chg = Number.isFinite(token.change_24h_pct)
+    ? `${token.change_24h_pct >= 0 ? '+' : ''}${token.change_24h_pct.toFixed(1)}% (24h)`
+    : null;
+  const buysSells = Number.isFinite(token.buys_24h) && Number.isFinite(token.sells_24h)
+    ? `${token.buys_24h} buys / ${token.sells_24h} sells`
+    : null;
+
+  const statsLine = [
+    token.price_usd != null ? `Price ${fmtCompactUsd(token.price_usd)}` : null,
+    chg,
+    token.reserve_in_usd != null ? `Liq ${fmtCompactUsd(token.reserve_in_usd)}` : null,
+    buysSells,
+  ].filter(Boolean).join(' · ');
+
+  const description = [
+    statsLine,
+    `Safety Verdict: ${verdict.badge} — ${verdict.summary}`,
+    'Data by CoinGecko API · Routed via Jupiter.',
+  ].filter(Boolean).join('\n');
+
+  const icon = token.logo && /^https?:\/\//i.test(token.logo)
+    ? token.logo
+    : `${origin}/coingecko-logo.png`;
+
+  if (verdict.blocked || isSol) {
+    return {
+      type: 'action',
+      icon,
+      title: `${name} (${sym}) · ${verdict.badge}`,
+      description,
+      label: isSol ? 'Already Holding SOL' : 'Swap Blocked (Honeypot Risk)',
+      disabled: true,
+    };
+  }
+
+  return {
+    type: 'action',
+    icon,
+    title: `${name} (${sym}) · ${verdict.badge}`,
+    description,
+    label: `Swap SOL → ${sym}`,
+    links: {
+      actions: [
+        {
+          type: 'transaction',
+          label: `Buy 0.1 SOL of ${sym}`,
+          href: `/api/actions/token/${encodeURIComponent(addr)}?amount=0.1`,
+        },
+        {
+          type: 'transaction',
+          label: `Buy 0.5 SOL of ${sym}`,
+          href: `/api/actions/token/${encodeURIComponent(addr)}?amount=0.5`,
+        },
+        {
+          type: 'transaction',
+          label: `Buy ${sym}`,
+          href: `/api/actions/token/${encodeURIComponent(addr)}?amount={amount}`,
+          parameters: [
+            {
+              name: 'amount',
+              label: 'Amount in SOL (e.g. 0.25)',
+              type: 'number',
+              required: true,
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+function renderBlinkHtml(baseHtml, token, origin) {
+  const addr = normalizeMint(token?.address || '');
+  const sym = token?.symbol || 'Token';
+  const name = token?.name || sym;
+  const verdict = token ? summarizeTokenSafety(token) : { badge: 'Pre-Buy Check', summary: 'Solana token safety radar powered by CoinGecko.' };
+  const title = `${name} (${sym}) — ${verdict.badge} | CoinCast`;
+  const desc = token
+    ? `${fmtCompactUsd(token.price_usd)} · Liq ${fmtCompactUsd(token.reserve_in_usd)} · ${verdict.summary}`
+    : verdict.summary;
+  const img = token?.logo && /^https?:\/\//i.test(token.logo) ? token.logo : `${origin}/coingecko-logo.png`;
+  const url = `${origin}/blink/${encodeURIComponent(addr)}`;
+
+  const metaTags = [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:title" content="${escapeHtml(title)}">`,
+    `<meta property="og:description" content="${escapeHtml(desc)}">`,
+    `<meta property="og:image" content="${escapeHtml(img)}">`,
+    `<meta property="og:url" content="${escapeHtml(url)}">`,
+    `<meta name="twitter:card" content="summary">`,
+    `<meta name="twitter:title" content="${escapeHtml(title)}">`,
+    `<meta name="twitter:description" content="${escapeHtml(desc)}">`,
+    `<meta name="twitter:image" content="${escapeHtml(img)}">`,
+    `<script>if(!location.hash)history.replaceState(null,"","/#token:${escapeHtml(addr)}");</script>`,
+  ].join('\n  ');
+
+  return baseHtml.replace('</head>', `  ${metaTags}\n</head>`);
+}
+
+module.exports = {
+  WSOL_MINT,
+  ACTIONS_CORS_HEADERS,
+  normalizeMint,
+  summarizeTokenSafety,
+  getPlatformFeeConfig,
+  fetchJupiterQuote,
+  buildJupiterSwapTx,
+  getActionsJson,
+  buildTokenActionGetResponse,
+  renderBlinkHtml,
+};
