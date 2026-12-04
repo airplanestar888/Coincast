@@ -691,7 +691,7 @@ async function loadHome() {
   $("#home-root").innerHTML =
     (gr ? weatherHeroHtml(gr) : "") +
     '<section class="card card-hero card-solana span-5">' +
-      '<div class="card-head"><h2>' + solMark + 'Solana 24h Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+      '<div class="card-head"><h2>' + solMark + 'Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub"><span>' + v.tokens.length + " top coins</span><span>·</span><span>Updated " + relTime(epCache["volume"]?.ts || Date.now()) + "</span></p>" +
       '<div class="pulse-split">' +
