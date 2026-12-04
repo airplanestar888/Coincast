@@ -680,10 +680,18 @@ async function loadHome() {
     svgIcon("wallet", "sm") + esc(p.label) + "</button>",
   ).join("");
 
+  const solMark =
+    '<span class="sol-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none">' +
+      '<defs><linearGradient id="solg" x1="0" y1="1" x2="1" y2="0">' +
+        '<stop offset="0%" stop-color="#9945FF"/><stop offset="52%" stop-color="#19FB9B"/><stop offset="100%" stop-color="#00D1FF"/>' +
+      "</linearGradient></defs>" +
+      '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="url(#solg)"/>' +
+    "</svg></span>";
+
   $("#home-root").innerHTML =
     (gr ? weatherHeroHtml(gr) : "") +
-    '<section class="card card-hero span-5">' +
-      '<div class="card-head"><h2>Solana 24h Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+    '<section class="card card-hero card-solana span-5">' +
+      '<div class="card-head"><h2>' + solMark + 'Solana 24h Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub"><span>' + v.tokens.length + " top coins</span><span>·</span><span>Updated " + relTime(epCache["volume"]?.ts || Date.now()) + "</span></p>" +
       '<div class="pulse-split">' +

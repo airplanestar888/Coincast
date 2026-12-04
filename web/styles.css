@@ -443,6 +443,68 @@ body::before {
   gap: 6px;
 }
 
+/* Solana-themed 24h Pulse card */
+.card-solana {
+  border: 1px solid rgba(196, 181, 253, 0.30);
+  border-bottom-color: rgba(15, 7, 38, 0.55);
+  color: #f8fafc;
+  background:
+    radial-gradient(75% 80% at 96% 4%, rgba(20, 241, 149, 0.18), transparent 62%),
+    radial-gradient(55% 65% at 6% 96%, rgba(153, 69, 255, 0.30), transparent 60%),
+    linear-gradient(145deg, #1b103f 0%, #2c1666 54%, #3c1e86 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.18) inset,
+    0 -3px 0 rgba(12, 6, 30, 0.45) inset,
+    0 6px 14px rgba(27, 16, 63, 0.22),
+    0 18px 38px rgba(44, 22, 102, 0.26);
+}
+@media (hover: hover) {
+  .card-solana:not(.is-receding):hover {
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.24) inset,
+      0 -3px 0 rgba(20, 241, 149, 0.24) inset,
+      0 10px 22px rgba(27, 16, 63, 0.26),
+      0 24px 46px rgba(60, 30, 134, 0.34);
+  }
+}
+.sol-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  flex: none;
+}
+.sol-mark svg { width: 15px; height: 15px; display: block; }
+.card-solana .head-badge {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #e9d5ff;
+}
+.card-solana .hero-sub { color: #cbd5e1; }
+.card-solana .pulse-box {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.card-solana .pulse-l { color: #d8b4fe; }
+.card-solana .pulse-v { color: #ffffff; }
+.card-solana .chip.up { background: rgba(20, 241, 149, 0.18); color: #6ee7b7; }
+.card-solana .chip.down { background: rgba(248, 113, 113, 0.22); color: #fecaca; }
+.card-solana .chip.flat { background: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
+.card-solana .preset-label { color: #d8b4fe; }
+.card-solana .preset-btn {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f5f3ff;
+}
+.card-solana .preset-btn:hover {
+  background: rgba(255, 255, 255, 0.20);
+  border-color: rgba(20, 241, 149, 0.55);
+}
+
 /* ---------------- Rows ---------------- */
 
 .rows { margin-top: 4px; min-width: 0; }
