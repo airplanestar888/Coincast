@@ -353,6 +353,17 @@ function nftRow(c) {
     "</div>" +
     '<div class="num"><div class="t1">' + fmtUsd(c.market_cap_usd) + "</div>" +
     '<div class="t2">' + chip(c.volume_change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+    rowWatchBtn({
+      kind: "nft",
+      id: c.id,
+      name: c.name,
+      symbol: c.symbol || c.name,
+      logo: c.image,
+      floor_price_usd: c.floor_price_usd,
+      volume_24h_usd: c.volume_24h_usd,
+      volume_change_24h_pct: c.volume_change_24h_pct,
+      market_cap_usd: c.market_cap_usd,
+    }) +
   "</div>";
 }
 
@@ -551,48 +562,91 @@ function weatherHeroHtml(d) {
   );
 }
 
+const NFT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,119}$/;
+const watchMetaRegistry = Object.create(null);
+
+function watchItemKey(item) {
+  if (!item) return "";
+  return item.kind === "nft" && NFT_ID_RE.test(item.id || "")
+    ? "nft:" + item.id
+    : (SOLANA_ADDR_RE.test(item.address || "") ? item.address : "");
+}
+
+function normalizeWatchItem(raw, sym, name, logo) {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    if (!SOLANA_ADDR_RE.test(raw)) return null;
+    return {
+      kind: "token",
+      address: raw,
+      symbol: sym && sym !== "–" ? sym : "?",
+      name: name && name !== "–" ? name : sym || "Token",
+      logo: logo || null,
+    };
+  }
+  if (raw.kind === "nft") {
+    if (!NFT_ID_RE.test(raw.id || "")) return null;
+    return {
+      kind: "nft",
+      id: raw.id,
+      name: raw.name && raw.name !== "–" ? raw.name : raw.symbol || "Collection",
+      symbol: raw.symbol && raw.symbol !== "–" ? raw.symbol : "NFT",
+      logo: raw.logo || raw.image || null,
+      floor_price_usd: raw.floor_price_usd ?? null,
+      volume_24h_usd: raw.volume_24h_usd ?? null,
+      volume_change_24h_pct: raw.volume_change_24h_pct ?? null,
+      market_cap_usd: raw.market_cap_usd ?? null,
+    };
+  }
+  const addr = raw.address || raw.token_address;
+  if (!SOLANA_ADDR_RE.test(addr || "")) return null;
+  const s = raw.symbol && raw.symbol !== "–" ? raw.symbol : "?";
+  const n = raw.name && raw.name !== "–" ? raw.name : s || "Token";
+  return { kind: "token", address: addr, symbol: s, name: n, logo: raw.logo || raw.image || null };
+}
+
 function getWatchlist() {
   try {
     const raw = localStorage.getItem(WATCHLIST_KEY);
     const list = JSON.parse(raw || "[]");
-    return Array.isArray(list) ? list.filter((x) => x && SOLANA_ADDR_RE.test(x.address)).slice(0, 12) : [];
+    return Array.isArray(list)
+      ? list.map((x) => normalizeWatchItem(x)).filter(Boolean).slice(0, 12)
+      : [];
   } catch {
     return [];
   }
 }
 
-function isWatchlisted(addr) {
-  return getWatchlist().some((x) => x.address === addr);
+function isWatchlisted(keyOrAddr) {
+  if (!keyOrAddr) return false;
+  return getWatchlist().some((x) => watchItemKey(x) === keyOrAddr);
 }
 
-const tokenMetaRegistry = Object.create(null);
-
-function registerTokenMeta(addr, sym, name, logo) {
-  if (!addr || !SOLANA_ADDR_RE.test(addr)) return;
-  const prev = tokenMetaRegistry[addr] || {};
-  tokenMetaRegistry[addr] = {
-    address: addr,
-    symbol: sym && sym !== "–" ? sym : prev.symbol || "?",
-    name: name && name !== "–" ? name : prev.name || sym || "Token",
-    logo: logo || prev.logo || null,
-  };
+function registerWatchMeta(item) {
+  const norm = normalizeWatchItem(item);
+  const key = watchItemKey(norm);
+  if (!key) return "";
+  const prev = watchMetaRegistry[key] || {};
+  watchMetaRegistry[key] = { ...prev, ...norm, logo: norm.logo || prev.logo || null };
+  return key;
 }
 
-function rowWatchBtn(addr, sym, name, logo) {
-  if (!addr || !SOLANA_ADDR_RE.test(addr)) return "";
-  registerTokenMeta(addr, sym, name, logo);
-  const saved = isWatchlisted(addr);
+function rowWatchBtn(itemOrAddr, sym, name, logo) {
+  const norm = normalizeWatchItem(itemOrAddr, sym, name, logo);
+  const key = registerWatchMeta(norm);
+  if (!key) return "";
+  const saved = isWatchlisted(key);
   const label = saved ? "Remove from Watchlist" : "Save to Watchlist";
-  return '<button type="button" class="watch-row-btn' + (saved ? " is-saved" : "") + '" data-watch-addr="' + esc(addr) + '" aria-pressed="' + (saved ? "true" : "false") + '" title="' + label + '" aria-label="' + label + '">' +
+  return '<button type="button" class="watch-row-btn' + (saved ? " is-saved" : "") + '" data-watch-key="' + esc(key) + '" aria-pressed="' + (saved ? "true" : "false") + '" title="' + label + '" aria-label="' + label + '">' +
     svgIcon(saved ? "bookmarkFill" : "bookmark", "sm") +
   "</button>";
 }
 
-function syncWatchButtons(addr, saved) {
-  if (!addr) return;
+function syncWatchButtons(key, saved) {
+  if (!key) return;
   const label = saved ? "Remove from Watchlist" : "Save to Watchlist";
-  $$("[data-watch-addr]").forEach((btn) => {
-    if (btn.dataset.watchAddr !== addr) return;
+  $$("[data-watch-key]").forEach((btn) => {
+    if (btn.dataset.watchKey !== key) return;
     btn.classList.toggle("is-saved", saved);
     btn.setAttribute("aria-pressed", saved ? "true" : "false");
     btn.title = label;
@@ -600,29 +654,52 @@ function syncWatchButtons(addr, saved) {
     btn.innerHTML = svgIcon(saved ? "bookmarkFill" : "bookmark", "sm");
   });
   const modalBtn = $("#watch-toggle");
-  if (modalBtn && activeTokenData && activeTokenData.address === addr) {
+  if (modalBtn && activeTokenData && watchItemKey(activeTokenData) === key) {
     modalBtn.classList.toggle("is-active", saved);
     modalBtn.innerHTML = svgIcon(saved ? "bookmarkFill" : "bookmark", "sm") + (saved ? "Saved" : "Save");
   }
 }
 
-function toggleWatchlistItem(token) {
-  if (!token || !SOLANA_ADDR_RE.test(token.address)) return false;
+function toggleWatchlistItem(item) {
+  const norm = normalizeWatchItem(item);
+  const key = watchItemKey(norm);
+  if (!key) return false;
   const current = getWatchlist();
-  const exists = current.some((x) => x.address === token.address);
+  const exists = current.some((x) => watchItemKey(x) === key);
   const next = exists
-    ? current.filter((x) => x.address !== token.address)
-    : [{ address: token.address, symbol: token.symbol || "?", name: token.name || token.symbol || "Token", logo: token.logo || null }, ...current].slice(0, 12);
+    ? current.filter((x) => watchItemKey(x) !== key)
+    : [norm, ...current].slice(0, 12);
   try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   return !exists;
 }
 
-function watchlistRowsHtml(items, liveByAddr = {}) {
+function watchlistRowsHtml(items, liveByKey = {}) {
   if (!items.length) {
-    return '<p class="fine" style="margin-top:8px">No saved tokens yet — tap the bookmark icon on any coin or open a token and tap <strong>Save</strong> to track it here.</p>';
+    return '<p class="fine" style="margin-top:8px">No saved tokens or NFTs yet — tap the bookmark icon on any coin or NFT collection to track it here.</p>';
   }
   return '<div class="rows">' + items.map((item) => {
-    const live = liveByAddr[item.address] || {};
+    const key = watchItemKey(item);
+    const live = liveByKey[key] || item;
+    if (item.kind === "nft") {
+      const nm = esc(dash(live.name || item.name, "–"));
+      const img = live.image || live.logo || item.logo;
+      const supply = live.items != null ? live.items : live.total_supply;
+      const pills = [
+        live.floor_price_usd != null ? '<span class="mpill" title="Floor price">' + svgIcon("tag", "sm") + fmtUsd(live.floor_price_usd) + "</span>" : "",
+        live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
+        supply != null ? '<span class="mpill" title="Total supply">' + svgIcon("grid", "sm") + fmtCompact(supply) + "</span>" : "",
+      ].filter(Boolean).join("");
+      return '<div class="row tap" data-nft-id="' + esc(item.id) + '" title="Inspect collection">' +
+        avatarHtml(img, dash(live.name || item.name, "?"), "nft") +
+        '<div class="meta">' +
+          '<div class="t1">' + nm + "</div>" +
+          '<div class="mpills">' + (pills || '<span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT</span>") + "</div>" +
+        "</div>" +
+        '<div class="num"><div class="t1">' + (live.market_cap_usd != null ? fmtUsd(live.market_cap_usd) : (live.floor_price_usd != null ? fmtUsd(live.floor_price_usd) : "View")) + "</div>" +
+        '<div class="t2">' + (live.volume_change_24h_pct != null ? chip(live.volume_change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+        rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }) +
+      "</div>";
+    }
     const sym = dash(live.symbol || item.symbol, "–");
     const nm = esc(dash(live.name || item.name, "–"));
     const img = live.image || item.logo;
@@ -704,16 +781,25 @@ async function refreshWatchlistBox() {
     return;
   }
   box.innerHTML = watchlistRowsHtml(items);
-  const addrs = items.map((x) => x.address).slice(0, 30);
-  const multi = await fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000);
+  const addrs = items.filter((x) => x.kind !== "nft").map((x) => x.address).slice(0, 30);
+  const hasNfts = items.some((x) => x.kind === "nft");
+  const [multi, nftsLive] = await Promise.all([
+    addrs.length ? fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000) : null,
+    hasNfts ? ep("nfts", "/api/nfts", 15000) : null,
+  ]);
   if (!$("#watchlist-box")) return;
-  const liveByAddr = {};
+  const liveByKey = {};
   if (multi && Array.isArray(multi.tokens)) {
     for (const t of multi.tokens) {
-      if (t.address) liveByAddr[t.address] = t;
+      if (t.address) liveByKey[t.address] = t;
     }
   }
-  $("#watchlist-box").innerHTML = watchlistRowsHtml(getWatchlist(), liveByAddr);
+  if (nftsLive && Array.isArray(nftsLive.collections)) {
+    for (const c of nftsLive.collections) {
+      if (c.id) liveByKey["nft:" + c.id] = c;
+    }
+  }
+  $("#watchlist-box").innerHTML = watchlistRowsHtml(getWatchlist(), liveByKey);
   scheduleCardDepth();
 }
 
@@ -1584,6 +1670,17 @@ function tokenDetailHtml(d) {
 }
 
 function nftDetailHtml(d) {
+  activeTokenData = {
+    kind: "nft",
+    id: d.id,
+    name: d.name,
+    symbol: d.symbol || d.name,
+    logo: d.image,
+    floor_price_usd: d.floor_price_usd,
+    volume_24h_usd: d.volume_24h_usd,
+    market_cap_usd: d.market_cap_usd,
+  };
+  const watched = isWatchlisted("nft:" + d.id);
   const name = esc(dash(d.name, "–"));
   const sym = d.symbol ? ' <span class="t1-sub">' + esc(d.symbol) + "</span>" : "";
   const nativeLine = d.floor_price_native != null ? " · " + numID(d.floor_price_native, 2, 3) + " SOL" : "";
@@ -1591,6 +1688,11 @@ function nftDetailHtml(d) {
     '<div class="sheet-title">' + name + sym + "</div>" +
     '<div class="dl-head">' + avatarHtml(d.image, dash(d.name, "?"), "nft big") +
       '<div class="dl-name"><div class="mpills"><span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT Collection</span></div></div></div>" +
+    '<div class="sheet-actions">' +
+      '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
+        svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
+      "</button>" +
+    "</div>" +
     '<div class="dl-grid">' +
       statTile("Floor Price", fmtUsd(d.floor_price_usd) + (nativeLine ? "<small>" + nativeLine + "</small>" : ""), "tag") +
       statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
@@ -1732,20 +1834,22 @@ function bindEvents() {
     const watchBtn = e.target.closest("#watch-toggle");
     if (watchBtn && activeTokenData) {
       const added = toggleWatchlistItem(activeTokenData);
-      syncWatchButtons(activeTokenData.address, added);
+      syncWatchButtons(watchItemKey(activeTokenData), added);
       toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
       refreshWatchlistBox();
       return;
     }
 
-    const rowWatchEl = e.target.closest("[data-watch-addr]");
+    const rowWatchEl = e.target.closest("[data-watch-key]");
     if (rowWatchEl) {
-      const addr = rowWatchEl.dataset.watchAddr;
-      const meta = tokenMetaRegistry[addr] || { address: addr, symbol: "?", name: "Token", logo: null };
-      const added = toggleWatchlistItem(meta);
-      syncWatchButtons(addr, added);
-      toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
-      refreshWatchlistBox();
+      const key = rowWatchEl.dataset.watchKey;
+      const meta = watchMetaRegistry[key] || normalizeWatchItem(key);
+      if (meta) {
+        const added = toggleWatchlistItem(meta);
+        syncWatchButtons(key, added);
+        toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
+        refreshWatchlistBox();
+      }
       return;
     }
 

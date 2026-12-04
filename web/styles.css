@@ -556,7 +556,7 @@ body::before {
 
 .row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 6px;
   min-width: 0;
@@ -568,6 +568,7 @@ body::before {
 .coin {
   width: 38px;
   height: 38px;
+  margin-top: 1px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -592,6 +593,7 @@ body::before {
 .t1 {
   font-size: 14px;
   font-weight: 700;
+  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -620,6 +622,7 @@ body::before {
 .num .t1 {
   font-size: 13.5px;
   font-weight: 800;
+  line-height: 1.35;
   letter-spacing: -0.2px;
   white-space: nowrap;
   overflow: hidden;
@@ -1025,7 +1028,7 @@ input.wallet::placeholder { font-family: inherit; color: var(--ink3); }
 .flag.f-warn { color: #b45309; background: rgba(245, 158, 11, 0.16); }
 .flag.f-bad { color: var(--red-deep); background: rgba(239, 68, 68, 0.13); }
 .flag.f-rwa { color: #0f766e; background: rgba(20, 184, 166, 0.14); }
-.row.compact { padding: 8px 4px; }
+.row.compact { padding: 8px 4px; align-items: center; }
 
 .dust-toggle, .market-more {
   width: 100%;
@@ -1041,11 +1044,11 @@ input.wallet::placeholder { font-family: inherit; color: var(--ink3); }
   padding: 11px 6px;
   border-top: 1px solid var(--hairline);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 11px;
 }
 .rows.sig-list .sig:first-child { border-top: 0; }
-.sig-icon { flex: none; }
+.sig-icon { flex: none; margin-top: 2px; }
 .sig-body { flex: 1; min-width: 0; }
 .sig-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .sig .asset { font-size: 14.5px; font-weight: 800; }
@@ -1448,11 +1451,13 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
 
 .watch-row-btn {
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+  align-self: flex-start;
+  width: 28px;
+  height: 28px;
+  margin-top: -3px;
+  border-radius: 9px;
   border: 1px solid rgba(15, 23, 42, 0.10);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.78);
   color: var(--ink3);
   display: inline-flex;
   align-items: center;
@@ -1461,6 +1466,7 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   padding: 0;
   transition: transform 0.18s var(--spring), background 0.18s, color 0.18s, border-color 0.18s;
 }
+.sig .watch-row-btn { margin-top: -1px; }
 .watch-row-btn:hover {
   border-color: rgba(2, 132, 199, 0.35);
   color: var(--blue);
@@ -1478,7 +1484,7 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
 }
 @media (max-width: 420px) {
   .row { gap: 8px; }
-  .watch-row-btn { width: 28px; height: 28px; border-radius: 9px; }
+  .watch-row-btn { width: 26px; height: 26px; margin-top: -2px; border-radius: 8px; }
 }
 
 .skel-line {
