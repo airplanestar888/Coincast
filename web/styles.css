@@ -472,18 +472,18 @@ body::before {
 }
 
 .card-coingecko {
-  border: 1px solid rgba(190, 242, 100, 0.28);
-  border-bottom-color: rgba(5, 36, 20, 0.55);
+  border: 1px solid rgba(190, 242, 100, 0.24);
+  border-bottom-color: rgba(5, 36, 20, 0.45);
   color: #f0fdf4;
   background:
-    radial-gradient(75% 80% at 96% 4%, rgba(141, 198, 63, 0.22), transparent 62%),
-    radial-gradient(55% 65% at 6% 96%, rgba(34, 197, 94, 0.20), transparent 60%),
-    linear-gradient(145deg, #092c1c 0%, #10462d 52%, #175d3b 100%);
+    radial-gradient(75% 80% at 96% 4%, rgba(141, 198, 63, 0.14), transparent 62%),
+    radial-gradient(55% 65% at 6% 96%, rgba(34, 197, 94, 0.12), transparent 60%),
+    linear-gradient(145deg, #113726 0%, #174631 54%, #1e573d 100%);
   box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.16) inset,
-    0 -3px 0 rgba(4, 24, 14, 0.45) inset,
-    0 6px 14px rgba(9, 44, 28, 0.22),
-    0 18px 38px rgba(16, 70, 45, 0.25);
+    0 1px 0 rgba(255, 255, 255, 0.15) inset,
+    0 -3px 0 rgba(4, 24, 14, 0.38) inset,
+    0 6px 14px rgba(9, 44, 28, 0.18),
+    0 18px 38px rgba(16, 70, 45, 0.20);
 }
 @media (hover: hover) {
   .card-coingecko:not(.is-receding):hover {
@@ -619,9 +619,9 @@ body::before {
   box-shadow: 0 0 0 4px rgba(141, 198, 63, 0.28);
 }
 .card-coingecko .field .btn {
-  background: linear-gradient(135deg, #8dc63f 0%, #4ade80 100%);
-  color: #052e16;
-  box-shadow: 0 6px 16px rgba(141, 198, 63, 0.28);
+  background: linear-gradient(135deg, #83c158 0%, #58b86a 100%);
+  color: #062814;
+  box-shadow: 0 4px 12px rgba(4, 24, 14, 0.22);
 }
 .card-coingecko .preset-label { color: #bef264; }
 .card-coingecko .preset-btn {
@@ -682,29 +682,29 @@ body::before {
 }
 .card-tint-green {
   background:
-    radial-gradient(70% 75% at 98% 0%, rgba(16, 185, 129, 0.11), transparent 62%),
-    radial-gradient(55% 65% at 2% 100%, rgba(141, 198, 63, 0.07), transparent 60%),
-    linear-gradient(158deg, rgba(253, 254, 254, 0.97) 0%, rgba(243, 248, 245, 0.94) 55%, rgba(235, 243, 239, 0.92) 100%);
-  border-bottom-color: rgba(16, 78, 50, 0.11);
+    radial-gradient(65% 70% at 98% 0%, rgba(16, 185, 129, 0.048), transparent 62%),
+    radial-gradient(50% 60% at 2% 100%, rgba(141, 198, 63, 0.03), transparent 60%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 251, 249, 0.96) 58%, rgba(241, 247, 243, 0.94) 100%);
+  border-bottom-color: rgba(16, 78, 50, 0.085);
 }
 .card-tint-violet {
   background:
-    radial-gradient(70% 75% at 98% 0%, rgba(139, 92, 246, 0.10), transparent 62%),
-    radial-gradient(55% 65% at 2% 100%, rgba(20, 241, 149, 0.06), transparent 60%),
-    linear-gradient(158deg, rgba(254, 253, 255, 0.97) 0%, rgba(246, 243, 252, 0.94) 55%, rgba(239, 235, 249, 0.92) 100%);
-  border-bottom-color: rgba(76, 29, 149, 0.11);
+    radial-gradient(65% 70% at 98% 0%, rgba(139, 92, 246, 0.045), transparent 62%),
+    radial-gradient(50% 60% at 2% 100%, rgba(20, 241, 149, 0.025), transparent 60%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 249, 254, 0.96) 58%, rgba(244, 241, 251, 0.94) 100%);
+  border-bottom-color: rgba(76, 29, 149, 0.085);
 }
 .card-tint-teal {
   background:
-    radial-gradient(70% 75% at 98% 0%, rgba(20, 184, 166, 0.11), transparent 62%),
-    linear-gradient(158deg, rgba(252, 254, 254, 0.97) 0%, rgba(241, 249, 248, 0.94) 55%, rgba(233, 244, 242, 0.92) 100%);
-  border-bottom-color: rgba(13, 148, 136, 0.11);
+    radial-gradient(65% 70% at 98% 0%, rgba(20, 184, 166, 0.048), transparent 62%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 252, 252, 0.96) 58%, rgba(241, 248, 247, 0.94) 100%);
+  border-bottom-color: rgba(13, 148, 136, 0.085);
 }
 .card-tint-sky {
   background:
-    radial-gradient(70% 75% at 98% 0%, rgba(14, 165, 233, 0.10), transparent 62%),
-    linear-gradient(158deg, rgba(253, 254, 255, 0.97) 0%, rgba(243, 248, 253, 0.94) 55%, rgba(236, 243, 250, 0.92) 100%);
-  border-bottom-color: rgba(2, 132, 199, 0.11);
+    radial-gradient(65% 70% at 98% 0%, rgba(14, 165, 233, 0.045), transparent 62%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(249, 252, 255, 0.96) 58%, rgba(242, 247, 252, 0.94) 100%);
+  border-bottom-color: rgba(2, 132, 199, 0.085);
 }
 [class*="card-tint-"] .head-badge {
   background: rgba(255, 255, 255, 0.86);
