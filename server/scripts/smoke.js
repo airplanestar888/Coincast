@@ -128,7 +128,10 @@ async function hit(label, path, check, expectedStatus = 200) {
     if (b.source !== 'CoinGecko Fear and Greed Index') return `unexpected source: ${b.source}`;
     if (!b.updated_at) return 'updated_at missing';
     if (!Array.isArray(b.history)) return 'history is not an array';
-    if (b.history.length !== 7) return `history has ${b.history.length} items, expected 7`;
+    // Chart CoinGecko bisa cuma 6 hari tepat setelah ganti hari UTC; server
+    // menambal dengan nilai hari ini. Jadi 1..7 item semuanya sah.
+    if (b.history.length < 1) return 'history is empty';
+    if (b.history.length > 7) return `history has ${b.history.length} items, expected 1..7`;
     for (const point of b.history) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(point.date ?? '')) return `history date is not YYYY-MM-DD: ${point.date}`;
       if (!Number.isFinite(point.value) || point.value < 0 || point.value > 100) {

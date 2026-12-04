@@ -110,16 +110,26 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
-/* Coin icon circle (no external images) */
-const COIN_PALETTE = [
-  "#0a84ff", "#30d158", "#ff9500", "#ff375f",
-  "#bf5af2", "#64d2ff", "#ff6482", "#0fb8a5",
+/* Coin icon fallback (no logo image): premium gradient disc, not a flat circle.
+   Gradient pair is picked by hashing the symbol so each coin keeps its own look. */
+const COIN_GRADIENTS = [
+  ["#5e5ce6", "#bf5af2"],
+  ["#0a84ff", "#64d2ff"],
+  ["#0fb8a5", "#30d158"],
+  ["#ff9500", "#ff6b35"],
+  ["#ff375f", "#ff6482"],
+  ["#7c3aed", "#ec4899"],
+  ["#0891b2", "#22c55e"],
+  ["#4338ca", "#7c3aed"],
 ];
 function coinIcon(sym, cls) {
   let h = 0;
   for (const c of String(sym)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const bg = COIN_PALETTE[h % COIN_PALETTE.length];
-  return '<span class="coin ' + (cls || "") + '" style="background:' + bg + '">' +
+  const g = COIN_GRADIENTS[h % COIN_GRADIENTS.length];
+  const style = "background:linear-gradient(135deg," + g[0] + "," + g[1] + ");" +
+    "box-shadow:inset 0 0 0 1px rgba(255,255,255,.28),0 2px 6px rgba(0,0,0,.16);" +
+    "text-shadow:0 1px 2px rgba(0,0,0,.25);";
+  return '<span class="coin ' + (cls || "") + '" style="' + style + '">' +
     String(sym).slice(0, 2).toUpperCase() + "</span>";
 }
 
@@ -470,15 +480,13 @@ async function loadHome() {
     (nftTop.length
       ? '<div class="card">' +
         "<h2>" + SIG_TAG["volume"][0] + ' Hot digital art</h2>' +
-        '<p class="desc">Digital art (NFTs) on Solana whose 24-hour sales beat yesterday. Click for details.</p>' +
         '<div class="rows">' + nftTop.map(nftRow).join("") + "</div>" +
         "</div>"
       : "") +
     (topSigs.length
       ? '<div class="card">' +
         "<h2>Strongest signals right now</h2>" +
-        '<p class="desc">Clues from data — not guarantees. Read before deciding anything.</p>' +
-        "<div>" + topSigs.map(sigItem).join("") + "</div>" +
+        '<div class="rows">' + topSigs.map(sigRow).join("") + "</div>" +
         '<div style="margin-top:10px"><button type="button" class="btn link" data-goto="alert">See all signals →</button></div>' +
         "</div>"
       : "");
@@ -738,6 +746,28 @@ function sigItem(s) {
       "</div>" +
     "</div>"
   );
+}
+
+/* Compact signal row: same .row layout as Most traded / New coins / Hot digital art
+   (icon + name + subtitle, value on the right). Detail lengkap (summary, dots)
+   tetap ada di tab Alerts lewat sigItem. */
+function sigRow(s) {
+  const sym = dash(s.symbol || s.asset, "\u2013");
+  const icon = s.image
+    ? '<span class="coin photo"><img src="' + esc(s.image) + '" alt="" loading="lazy" onerror="this.parentNode.outerHTML=coinIcon(\'' + esc(sym).replace(/'/g, "\\'") + '\')"></span>'
+    : coinIcon(sym);
+  const asset = esc(dash(s.asset, "\u2013"));
+  const label = esc(dash(s.tagText, "signal"));
+  const strength = s.strength ? " \u00b7 " + esc(s.strength) : "";
+  return '<div class="row">' +
+    icon +
+    '<div class="meta">' +
+      '<div class="t1">' + asset + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
+      '<div class="t2">' + label + strength + "</div>" +
+    "</div>" +
+    '<div class="num"><div class="t1">' + chipText(s.change_24h_pct) + "</div>" +
+    '<div class="t2">Last 24 hours</div></div>' +
+  "</div>";
 }
 
 /**

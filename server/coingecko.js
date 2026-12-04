@@ -541,6 +541,11 @@ async function getVolume() {
 const GREED_HISTORY_DAYS = 7;
 const GREED_HISTORY_ITEMS = 7;
 
+/** Today's UTC day, the same format the chart points use (YYYY-MM-DD). */
+function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
 /** extreme_fear → "Extreme Fear", extreme_greed → "Extreme Greed". */
 function greedLabel(sentiment) {
   const text = String(sentiment ?? '').trim().toLowerCase();
@@ -572,20 +577,27 @@ function greedHistoryPoint(row) {
  * Official CoinGecko Fear and Greed Index. `/global` carries the current value
  * and sentiment; `/global/fear_and_greed_chart?days=7` carries the daily
  * history. No volume formula of our own any more — the number is CoinGecko's.
+ *
+ * The chart is not guaranteed to hold a full 7 rows: CoinGecko drops the oldest
+ * row for a while right after UTC midnight, and an upstream hiccup can empty it
+ * entirely. Neither is a reason to blank the weather card, so the chart is
+ * tolerated as-is (>= 1 row) and today's /global value is appended as the last
+ * point to keep the trend at 7 points whenever possible. Only when there is no
+ * history at all *and* /global fails does the endpoint report 502.
  */
 async function getGreed() {
-  const [overview, chart] = await Promise.all([
+  const [overviewResult, chartResult] = await Promise.allSettled([
     globalMarket(),
     greedChart(GREED_HISTORY_DAYS),
   ]);
 
-  const latest = overview?.data?.fear_and_greed_index ?? null;
-  const score = num(latest?.value);
-  const sentiment = typeof latest?.sentiment === 'string' ? latest.sentiment.trim() : null;
+  const overview = overviewResult.status === 'fulfilled' ? overviewResult.value : null;
+  const chart = chartResult.status === 'fulfilled' ? chartResult.value : null;
 
-  if (score === null || score < 0 || score > 100 || !sentiment) {
-    throw new UpstreamError('CoinGecko Fear and Greed Index is unavailable', 502);
-  }
+  const latest = overview?.data?.fear_and_greed_index ?? null;
+  const globalScore = num(latest?.value);
+  const globalSentiment = typeof latest?.sentiment === 'string' ? latest.sentiment.trim() : null;
+  const globalValid = globalScore !== null && globalScore >= 0 && globalScore <= 100 && Boolean(globalSentiment);
 
   const rows = Array.isArray(chart?.fear_and_greed) ? chart.fear_and_greed : [];
   const history = rows
@@ -595,11 +607,24 @@ async function getGreed() {
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(-GREED_HISTORY_ITEMS);
 
+  // Score/label come from /global; when that call failed the newest chart row
+  // still carries the same two numbers, so the card can stay filled.
+  const newest = history.length ? history[history.length - 1] : null;
+  const score = globalValid ? globalScore : newest?.value ?? null;
+  const sentiment = globalValid ? globalSentiment : newest?.sentiment ?? null;
+
+  if (score === null || score < 0 || score > 100 || !sentiment) {
+    throw new UpstreamError('CoinGecko Fear and Greed Index is unavailable', 502);
+  }
+
+  // A short chart (typically 6 rows after the UTC rollover) still reads as a
+  // trend if today's own value closes it. Never duplicate a day that is already
+  // the last point.
   if (history.length < GREED_HISTORY_ITEMS) {
-    throw new UpstreamError(
-      `CoinGecko Fear and Greed history incomplete (${history.length}/${GREED_HISTORY_ITEMS} days)`,
-      502,
-    );
+    const today = todayUtc();
+    if (!history.length || history[history.length - 1].date !== today) {
+      history.push({ date: today, value: Math.round(score), sentiment });
+    }
   }
 
   return {
