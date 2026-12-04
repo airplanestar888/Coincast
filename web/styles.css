@@ -208,7 +208,7 @@ body::before {
   .bento {
     grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 16px;
-    align-items: start;
+    align-items: stretch;
   }
   .span-12 { grid-column: span 12; }
   .span-7  { grid-column: span 7; }
@@ -221,6 +221,8 @@ body::before {
 
 .card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   max-width: 100%;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 251, 255, 0.93) 100%);
@@ -312,7 +314,8 @@ body::before {
 }
 
 .fine {
-  margin: 10px 0 0;
+  margin: auto 0 0;
+  padding-top: 10px;
   font-size: 11px;
   line-height: 1.5;
   color: var(--ink3);
@@ -495,6 +498,7 @@ body::before {
 .card-solana .chip.down { background: rgba(248, 113, 113, 0.22); color: #fecaca; }
 .card-solana .chip.flat { background: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
 .card-solana .preset-label { color: #d8b4fe; }
+.card-solana .preset-row { margin-top: auto; padding-top: 12px; }
 .card-solana .preset-btn {
   background: rgba(255, 255, 255, 0.11);
   border-color: rgba(255, 255, 255, 0.22);
@@ -701,7 +705,14 @@ body::before {
   background: linear-gradient(to bottom, transparent, rgba(15, 23, 42, 0.35));
 }
 
-.weather-body { position: relative; z-index: 2; padding: 18px; }
+.weather-body {
+  position: relative;
+  z-index: 2;
+  padding: 18px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 
 .card-weather .weather-kicker {
   margin: 0;
@@ -778,7 +789,7 @@ body::before {
 
 .w-day-n { font-size: 12px; font-weight: 800; }
 
-.weather-source { margin: 10px 0 0; font-size: 10px; opacity: 0.72; }
+.weather-source { margin: auto 0 0; padding-top: 10px; font-size: 10px; opacity: 0.72; }
 .weather-source a { color: inherit; }
 
 @keyframes weatherDrift {
