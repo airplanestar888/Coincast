@@ -14,10 +14,17 @@ const API_BASE = "";
 const REFRESH_MS = 60_000;
 const SOLANA_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const RECENT_WALLETS_KEY = "coincast_recent_wallets_v1";
+const WATCHLIST_KEY = "coincast_watchlist_v1";
 
 const WALLET_PRESETS = [
   { label: "xStocks Whale", address: "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs" },
   { label: "SOL Whale", address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
+];
+
+const TOKEN_PRESETS = [
+  { label: "BONK", address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" },
+  { label: "JUP", address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" },
+  { label: "TSLAx", address: "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB" },
 ];
 
 const ALLOC_COLORS = ["#0284c7", "#14b8a6", "#7c3aed", "#f59e0b", "#ec4899", "#94a3b8"];
@@ -59,6 +66,10 @@ const SVG_PATHS = {
   cloud: '<path d="M6.5 18h10.4a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.7-1.2A3.8 3.8 0 0 0 6.5 18Z"/>',
   cloudRain: '<path d="M6.5 15h10.4a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.7-1.2A3.8 3.8 0 0 0 6.5 15Z"/><path d="m8 18-1 3m5-3-1 3m5-3-1 3"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
+  bookmark: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z"/>',
+  bookmarkFill: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z" fill="currentColor"/>',
+  share: '<circle cx="18" cy="5" r="2.8"/><circle cx="6" cy="12" r="2.8"/><circle cx="18" cy="19" r="2.8"/><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"/>',
+  swap: '<path d="M7 16V4m0 0L3 8m4-4 4 4"/><path d="M17 8v12m0 0 4-4m-4 4-4-4"/>',
 };
 
 function svgIcon(name, size = "", title = "") {
@@ -538,6 +549,103 @@ function weatherHeroHtml(d) {
   );
 }
 
+function getWatchlist() {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_KEY);
+    const list = JSON.parse(raw || "[]");
+    return Array.isArray(list) ? list.filter((x) => x && SOLANA_ADDR_RE.test(x.address)).slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isWatchlisted(addr) {
+  return getWatchlist().some((x) => x.address === addr);
+}
+
+function toggleWatchlistItem(token) {
+  if (!token || !SOLANA_ADDR_RE.test(token.address)) return false;
+  const current = getWatchlist();
+  const exists = current.some((x) => x.address === token.address);
+  const next = exists
+    ? current.filter((x) => x.address !== token.address)
+    : [{ address: token.address, symbol: token.symbol || "?", name: token.name || token.symbol || "Token", logo: token.logo || null }, ...current].slice(0, 12);
+  try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  return !exists;
+}
+
+function watchlistRowsHtml(items, liveByAddr = {}) {
+  if (!items.length) {
+    return '<p class="fine" style="margin-top:8px">No saved tokens yet — open any token and tap <strong>Save</strong> to track its live price &amp; liquidity here.</p>';
+  }
+  return '<div class="rows">' + items.map((item) => {
+    const live = liveByAddr[item.address] || {};
+    const sym = dash(live.symbol || item.symbol, "–");
+    const nm = esc(dash(live.name || item.name, "–"));
+    const img = live.image || item.logo;
+    const pills = [
+      live.fdv_usd != null ? '<span class="mpill" title="FDV">' + svgIcon("layers", "sm") + fmtUsd(live.fdv_usd) + "</span>" : "",
+      live.reserve_in_usd != null ? '<span class="mpill" title="Liquidity">' + svgIcon("droplet", "sm") + fmtUsd(live.reserve_in_usd) + "</span>" : "",
+      live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
+    ].filter(Boolean).join("");
+    return '<div class="row tap" data-gem-addr="' + esc(item.address) + '" title="Inspect token details & safety">' +
+      avatarHtml(img, sym) +
+      '<div class="meta">' +
+        '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
+        '<div class="mpills">' + (pills || '<span class="mpill mono">' + shortAddr(item.address) + "</span>") + "</div>" +
+      "</div>" +
+      '<div class="num"><div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
+      '<div class="t2"><span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+    "</div>";
+  }).join("") + "</div>";
+}
+
+function safetyScannerCardHtml() {
+  const presets = TOKEN_PRESETS.map((p) =>
+    '<button type="button" class="preset-btn" data-gem-addr="' + esc(p.address) + '">' +
+    svgIcon("shieldCheck", "sm") + esc(p.label) + "</button>",
+  ).join("");
+  const watched = getWatchlist();
+  return (
+    '<section class="card span-12">' +
+      '<div class="card-head"><h2>Pre-Buy Token Safety Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
+      '<p class="desc">Paste any Solana token contract address before buying to scan mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
+      '<form id="token-scan-form" autocomplete="off">' +
+        '<div class="field">' +
+          '<input type="text" id="token-scan-input" class="wallet" placeholder="Paste Solana token CA (mint address)…" spellcheck="false" autocomplete="off">' +
+          '<button type="submit" class="btn">' + svgIcon("search", "sm") + "Scan Token</button>" +
+        "</div>" +
+      "</form>" +
+      '<div class="preset-row"><span class="preset-label">Quick check:</span>' + presets + "</div>" +
+      '<div class="watch-head"><span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + watched.length + ")</span></div>" +
+      '<div id="watchlist-box">' + watchlistRowsHtml(watched) + "</div>" +
+    "</section>"
+  );
+}
+
+async function refreshWatchlistBox() {
+  const box = $("#watchlist-box");
+  if (!box) return;
+  const items = getWatchlist();
+  const titleEl = $(".watch-title");
+  if (titleEl) titleEl.innerHTML = svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + items.length + ")";
+  if (!items.length) {
+    box.innerHTML = watchlistRowsHtml([]);
+    return;
+  }
+  box.innerHTML = watchlistRowsHtml(items);
+  const addrs = items.map((x) => x.address).slice(0, 30);
+  const multi = await fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000);
+  if (!$("#watchlist-box")) return;
+  const liveByAddr = {};
+  if (multi && Array.isArray(multi.tokens)) {
+    for (const t of multi.tokens) {
+      if (t.address) liveByAddr[t.address] = t;
+    }
+  }
+  $("#watchlist-box").innerHTML = watchlistRowsHtml(getWatchlist(), liveByAddr);
+}
+
 async function loadHome() {
   placeholderIfEmpty($("#home-root"), 4);
   const [v, g, n, t, gr] = await Promise.all([
@@ -584,6 +692,8 @@ async function loadHome() {
       '<div class="preset-row"><span class="preset-label">Wallet Radar:</span>' + quickPresets + "</div>" +
     "</section>" +
 
+    safetyScannerCardHtml() +
+
     (gemsTop.length
       ? '<section class="card span-6"><div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
         '<div class="rows">' + gemsTop.map(gemRow).join("") + "</div></section>"
@@ -598,6 +708,8 @@ async function loadHome() {
       ? '<section class="card span-12"><div class="card-head"><h2>Strongest Momentum Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals →</button></div>' +
         '<div class="rows">' + topSigs.map(sigRow).join("") + "</div></section>"
       : "");
+
+  refreshWatchlistBox();
 }
 
 /* ---------------- MARKET ---------------- */
@@ -1192,10 +1304,69 @@ function gtScoreBadge(score) {
   return '<span class="flag ' + cls + '">' + s + " / 100</span>";
 }
 
+function computeSafetyVerdict(d) {
+  const safe = d.safety;
+  const liq = d.reserve_in_usd;
+  const vol = d.volume_24h_usd;
+  const thinByRatio = liq != null && vol != null && vol > 0 && (liq / vol) < 0.01;
+  const lowLiq = liq != null && liq < 10_000;
+
+  const severe = [];
+  const cautions = [];
+
+  if (safe?.is_honeypot) severe.push("Token is flagged as a honeypot — selling may be restricted.");
+  if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low GeckoTerminal trust score (" + Math.round(safe.gt_score) + "/100).");
+  if (liq != null && liq < 5_000 && (vol ?? 0) > 0) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
+
+  if (safe?.mint_authority) cautions.push("Mint authority is On (issuer can mint supply — normal for tokenized stocks, risky for memecoins).");
+  if (safe?.freeze_authority) cautions.push("Freeze authority is On (issuer can freeze token transfers).");
+  if (safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 60) {
+    cautions.push("Concentrated supply: top 10 holders control " + numID(safe.top_10_holders_pct, 1, 1) + "%.");
+  }
+  if ((thinByRatio || lowLiq) && !severe.length) {
+    cautions.push("Thin liquidity (" + fmtUsd(liq) + ") relative to 24h trading volume.");
+  }
+
+  if (severe.length) {
+    return { cls: "v-storm", icon: "alertTriangle", title: "Storm Warning — High Risk Signals", reasons: [...severe, ...cautions] };
+  }
+  if (cautions.length) {
+    return { cls: "v-caution", icon: "shieldAlert", title: "Proceed with Caution", reasons: cautions };
+  }
+  if (!safe && liq == null) return null;
+  return {
+    cls: "v-clear",
+    icon: "shieldCheck",
+    title: "Clear Forecast — No Major Red Flags",
+    reasons: ["Mint & freeze authorities are off, and no honeypot or severe liquidity warnings were detected."],
+  };
+}
+
+function safetyVerdictHtml(d) {
+  const v = computeSafetyVerdict(d);
+  if (!v) return "";
+  return (
+    '<div class="verdict ' + v.cls + '">' +
+      '<div class="verdict-head">' + svgIcon(v.icon, "md") + esc(v.title) + "</div>" +
+      '<ul class="verdict-list">' + v.reasons.map((r) => "<li>" + esc(r) + "</li>").join("") + "</ul>" +
+      '<p class="verdict-note">CoinCast summary of on-chain metrics — not financial advice.</p>' +
+    "</div>"
+  );
+}
+
+let activeTokenData = null;
+
 function tokenDetailHtml(d) {
+  activeTokenData = d;
   const name = esc(dash(d.name, "–"));
   const sym = esc(dash(d.symbol, "–"));
   const links = d.links || {};
+  const watched = isWatchlisted(d.address);
+  const shareUrl = location.origin + "/#token:" + d.address;
+  const jupUrl = d.address !== "So11111111111111111111111111111111111111112"
+    ? "https://jup.ag/swap/SOL-" + encodeURIComponent(d.address)
+    : null;
+
   const metaPills = [
     d.age_hours != null ? '<span class="mpill" title="Pool age">' + svgIcon("clock", "sm") + fmtAgeShort(d.age_hours) + "</span>" : "",
     d.holders != null ? '<span class="mpill" title="Token holders">' + svgIcon("users", "sm") + fmtCompact(d.holders) + "</span>" : "",
@@ -1211,16 +1382,21 @@ function tokenDetailHtml(d) {
     : "";
 
   const safe = d.safety;
-  const safetyRows = safe
+  const verdictBlock = safetyVerdictHtml(d);
+  const safetyRows = (safe || verdictBlock)
     ? '<div class="dl-sec"><div class="dl-sec-h">' + svgIcon("shieldCheck", "sm") + "On-Chain Safety</div>" +
-      '<div class="dl-grid">' +
-        (safe.gt_score != null ? statTile("GT Score", gtScoreBadge(safe.gt_score)) : "") +
-        statTile("Mint authority", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-        statTile("Freeze authority", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-        statTile("Honeypot", safe.is_honeypot ? '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Flagged</span>" : esc(dash(safe.honeypot_status, "Unknown"))) +
-        (safe.top_10_holders_pct != null ? statTile("Top 10 holders", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
-        (safe.developer_holding_percentage != null ? statTile("Creator share", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
-      "</div></div>"
+      verdictBlock +
+      (safe
+        ? '<div class="dl-grid">' +
+            (safe.gt_score != null ? statTile("GT Score", gtScoreBadge(safe.gt_score)) : "") +
+            statTile("Mint authority", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
+            statTile("Freeze authority", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
+            statTile("Honeypot", safe.is_honeypot ? '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Flagged</span>" : esc(dash(safe.honeypot_status, "Unknown"))) +
+            (safe.top_10_holders_pct != null ? statTile("Top 10 holders", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
+            (safe.developer_holding_percentage != null ? statTile("Creator share", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
+          "</div>"
+        : "") +
+      "</div>"
     : "";
 
   const rwaLine = d.rwa
@@ -1234,6 +1410,14 @@ function tokenDetailHtml(d) {
     '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
     '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
       '<div class="dl-name"><div class="mpills">' + (metaPills || '<span class="mpill">Solana SPL</span>') + "</div></div></div>" +
+    '<div class="sheet-actions">' +
+      '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
+        svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
+      "</button>" +
+      '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(shareUrl) + '" data-copy-msg="Share link copied">' +
+        svgIcon("share", "sm") + "Share Check" +
+      "</button>" +
+    "</div>" +
     '<div class="dl-grid">' +
       statTile("Price", fmtPrice(d.price_usd)) +
       statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
@@ -1245,7 +1429,8 @@ function tokenDetailHtml(d) {
     rwaLine +
     safetyRows +
     '<div class="dl-links">' +
-      '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Contract</button>" +
+      '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Mint</button>" +
+      linkBtn(jupUrl, "swap", "Jupiter") +
       linkBtn(links.solscan, "external", "Solscan") +
       linkBtn(links.geckoterminal, "external", "GeckoTerminal") +
       linkBtn(links.coingecko, "external", "CoinGecko") +
@@ -1402,9 +1587,19 @@ function bindEvents() {
   });
 
   document.addEventListener("click", (e) => {
+    const watchBtn = e.target.closest("#watch-toggle");
+    if (watchBtn && activeTokenData) {
+      const added = toggleWatchlistItem(activeTokenData);
+      watchBtn.classList.toggle("is-active", added);
+      watchBtn.innerHTML = svgIcon(added ? "bookmarkFill" : "bookmark", "sm") + (added ? "Saved" : "Save");
+      toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
+      refreshWatchlistBox();
+      return;
+    }
+
     const copyBtn = e.target.closest("[data-copy-addr]");
     if (copyBtn) {
-      copyText(copyBtn.dataset.copyAddr, "Address copied");
+      copyText(copyBtn.dataset.copyAddr, copyBtn.dataset.copyMsg || "Address copied");
       return;
     }
 
@@ -1437,6 +1632,19 @@ function bindEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sheetOpen) closeSheet();
+  });
+
+  $("#home-root").addEventListener("submit", (e) => {
+    if (e.target && e.target.id === "token-scan-form") {
+      e.preventDefault();
+      const input = $("#token-scan-input");
+      const mint = (input ? input.value : "").trim();
+      if (!SOLANA_ADDR_RE.test(mint)) {
+        toast("Enter a valid Solana token mint address (32–44 base58 chars).");
+        return;
+      }
+      openTokenDetail(mint);
+    }
   });
 
   $("#portfolio-root").addEventListener("submit", (e) => {
@@ -1482,13 +1690,26 @@ function bindEvents() {
   });
 }
 
+function applyHashRoute(forceLoad = false) {
+  const rawHash = location.hash.replace(/^#/, "").trim();
+  if (rawHash.startsWith("token:")) {
+    const mint = rawHash.slice(6).trim();
+    if (SOLANA_ADDR_RE.test(mint)) {
+      if (forceLoad || state.tab !== "home") switchTab("home");
+      openTokenDetail(mint);
+      return true;
+    }
+  }
+  if (SOLANA_ADDR_RE.test(rawHash)) {
+    if (forceLoad || rawHash !== state.wallet || state.tab !== "portfolio") openWallet(rawHash);
+    return true;
+  }
+  return false;
+}
+
 function init() {
   bindEvents();
-  const hashAddr = location.hash.replace(/^#/, "").trim();
-  if (SOLANA_ADDR_RE.test(hashAddr)) {
-    state.wallet = hashAddr;
-    switchTab("portfolio");
-  } else {
+  if (!applyHashRoute(true)) {
     switchTab("home");
   }
 
@@ -1498,12 +1719,7 @@ function init() {
     LOADERS[state.tab]();
   }, REFRESH_MS);
 
-  window.addEventListener("hashchange", () => {
-    const nextHash = location.hash.replace(/^#/, "").trim();
-    if (SOLANA_ADDR_RE.test(nextHash) && nextHash !== state.wallet) {
-      openWallet(nextHash);
-    }
-  });
+  window.addEventListener("hashchange", () => applyHashRoute(false));
 
   window.addEventListener("resize", debounce(() => {
     if (state.tab === "alert") drawChart();

@@ -9,6 +9,11 @@ which Solana NFT collections are heating up.
 
 ## What it does
 
+- **Pre-buy token safety scanner & watchlist** — paste any Solana token
+  mint address (or share `#token:<mint>` links) to get an instant plain-language
+  **Safety Verdict** (`Clear Forecast`, `Proceed with Caution`, `Storm Warning`),
+  save tokens to a live Watchlist powered by `/api/tokens/multi`, and jump to
+  Solscan, GeckoTerminal, or Jupiter.
 - **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
   sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
@@ -139,7 +144,8 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
 
 - Trend signals describe what already happened (pool 24h change, OHLC
   close-to-close change). They are labelled as signals, never as forecasts.
-- Weather moods (`Clear skies`, `Partly cloudy`, `Stormy weather`) and safety
+- Weather moods (`Clear skies`, `Partly cloudy`, `Stormy weather`), safety
+  verdicts (`Clear Forecast`, `Proceed with Caution`, `Storm Warning`), and
   flags (`GT < 40`, mint/freeze authority, honeypot) are CoinCast computations
   and mappings over CoinGecko data — not official CoinGecko ratings or
   financial advice.

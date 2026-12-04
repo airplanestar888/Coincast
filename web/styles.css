@@ -1170,6 +1170,80 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
 }
 .dl-link:hover { background: rgba(2, 132, 199, 0.08); }
 
+/* Safety Verdict Banner & Sheet Actions */
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.btn.is-active {
+  background: rgba(2, 132, 199, 0.12);
+  color: var(--blue);
+  border-color: rgba(2, 132, 199, 0.45);
+}
+
+.verdict {
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid transparent;
+}
+.verdict.v-clear {
+  background: rgba(22, 163, 74, 0.10);
+  border-color: rgba(22, 163, 74, 0.25);
+  color: #14532d;
+}
+.verdict.v-caution {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.30);
+  color: #78350f;
+}
+.verdict.v-storm {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.30);
+  color: #7f1d1d;
+}
+.verdict-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.verdict-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.verdict-note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.watch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.watch-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink2);
+}
+
 .skel-line {
   height: 12px;
   border-radius: 6px;

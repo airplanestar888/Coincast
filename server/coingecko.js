@@ -943,20 +943,26 @@ async function getRwas() {
  * Used to enrich portfolio rows with real icons instead of initials.
  */
 async function getTokensMulti(addresses) {
-  const payload = await tokensMulti(addresses.join(','));
+  const normalized = [...new Set(addresses.map(resolveMintAddress))];
+  const payload = await tokensMulti(normalized.join(','));
   const rows = Array.isArray(payload?.data) ? payload.data : [];
   const tokens = rows.map((token) => {
     const attrs = token?.attributes ?? {};
     return {
       address: attrs.address ?? null,
-      symbol: attrs.symbol ?? null,
+      symbol: attrs.symbol ? String(attrs.symbol).toUpperCase() : null,
       name: attrs.name ?? null,
       image: attrs.image_url ?? null,
       coingecko_id: attrs.coingecko_coin_id ?? null,
       decimals: num(attrs.decimals),
+      price_usd: num(attrs.price_usd),
+      fdv_usd: num(attrs.fdv_usd),
+      market_cap_usd: num(attrs.market_cap_usd),
+      reserve_in_usd: num(attrs.total_reserve_in_usd),
+      volume_24h_usd: num(attrs.volume_usd?.h24),
     };
   });
-  return { count: tokens.length, tokens, note: 'Batch metadata for the requested Solana token addresses.' };
+  return { count: tokens.length, tokens, note: 'Batch metadata and market figures for the requested Solana token addresses.' };
 }
 
 /**
