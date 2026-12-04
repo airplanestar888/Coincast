@@ -658,7 +658,7 @@ function solMarkHtml(uid) {
 }
 
 function solWatermarkHtml(uid) {
-  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid, ["#c084fc", "#5eead4", "#ffffff"]) + "</span>";
+  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid, ["#9945FF", "#14F195", "#00D1FF"]) + "</span>";
 }
 
 function cgMarkHtml() {
@@ -767,17 +767,17 @@ async function loadHome() {
     safetyScannerCardHtml() +
 
     (gemsTop.length
-      ? '<section class="card card-tint-green span-6"><div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
+      ? '<section class="card span-6"><div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
         '<div class="rows">' + gemsTop.map(gemRow).join("") + "</div></section>"
       : "") +
 
     (nftTop.length
-      ? '<section class="card card-tint-green span-6"><div class="card-head"><h2>' + SIG_TAG.volume[0] + ' Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
+      ? '<section class="card span-6"><div class="card-head"><h2>' + SIG_TAG.volume[0] + ' Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
         '<div class="rows">' + nftTop.map(nftRow).join("") + "</div></section>"
       : "") +
 
     (topSigs.length
-      ? '<section class="card card-tint-green span-12"><div class="card-head"><h2>Top Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals →</button></div>' +
+      ? '<section class="card span-12"><div class="card-head"><h2>Top Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals →</button></div>' +
         '<div class="rows">' + topSigs.map(sigRow).join("") + "</div></section>"
       : "");
 
@@ -823,7 +823,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
     "</section>" +
 
     (volAll.length
-      ? '<section class="card card-tint-green span-6">' +
+      ? '<section class="card span-6">' +
         '<div class="card-head"><h2>Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
         '<p class="desc">Bar length reflects share of Solana ecosystem trading today.</p>' +
         '<div class="rows">' + volShown.map((t) => volumeRow(t, maxVol)).join("") + "</div>" +
@@ -832,7 +832,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
       : "") +
 
     (gemsAll.length
-      ? '<section class="card card-tint-green span-6">' +
+      ? '<section class="card span-6">' +
         '<div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
         '<p class="desc">Wash-traded pools filtered out. Tap any token for safety checks or bookmark to save.</p>' +
         '<div class="rows">' + gemsShown.map(gemRow).join("") + "</div>" +
@@ -841,7 +841,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
       : "") +
 
     (nftsAll.length
-      ? '<section class="card card-tint-violet span-12">' +
+      ? '<section class="card span-12">' +
         '<div class="card-head"><h2>NFT Collections</h2><span class="head-badge">24h momentum</span></div>' +
         '<p class="desc">Curated CoinGecko Solana collections. Tap a collection for floor, owners &amp; supply.</p>' +
         '<div class="rows">' + nftsShown.map(nftRow).join("") + "</div>" +
@@ -914,7 +914,7 @@ function portfolioFormHtml() {
   ].join("");
 
   return (
-    '<section class="card card-tint-violet span-12">' +
+    '<section class="card span-12">' +
       '<div class="card-head"><h2>Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
       '<p class="desc">Paste any Solana wallet address or try a sample wallet to inspect balances, PnL, tokenized stocks (RWA), and on-chain red flags. No signing required.</p>' +
       '<form id="wallet-form" autocomplete="off">' +
@@ -964,7 +964,7 @@ function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
   const sharePct = totalUsd > 0 ? (rwaValue / totalUsd) * 100 : 0;
   const issuers = [...new Set(matched.map((h) => rwaByAddr[h.token_address || h.address].issuer).filter(Boolean))];
   return (
-    '<section class="card card-tint-teal span-6">' +
+    '<section class="card span-6">' +
       '<div class="card-head"><h2>Tokenized Assets</h2><span class="head-badge">' + svgIcon("layers", "sm") + matched.length + " RWA</span></div>" +
       '<div class="big" style="font-size:26px;font-weight:800;margin:6px 0 4px">' + fmtUsd(rwaValue) + "</div>" +
       '<div class="mpills">' +
@@ -987,7 +987,7 @@ function portfolioResultHtml(d, extra) {
   const rwaCard = rwaExposureCardHtml(holdings, d.total_value_usd, extra && extra.rwaByAddr);
 
   const pnlCard = hasPnl
-    ? '<section class="card card-tint-green ' + (rwaCard ? "span-6" : "span-12") + '">' +
+    ? '<section class="card ' + (rwaCard ? "span-6" : "span-12") + '">' +
       '<div class="card-head"><h2>Profit &amp; Loss</h2><span class="head-badge">All-time</span></div>' +
       '<p class="desc" style="margin-bottom:8px">Locked-in profit from past trades (Closed) vs. current holdings (Open).</p>' +
       '<div class="pnl-grid">' +
@@ -1004,7 +1004,7 @@ function portfolioResultHtml(d, extra) {
     ? (safety.tokens || []).filter((t) => t.flags.length || (t.gt_score != null && t.gt_score < 40))
     : [];
   const safetyCard = safety && safety.checked
-    ? '<section class="card card-tint-sky span-12">' +
+    ? '<section class="card span-12">' +
       '<div class="card-head"><h2>Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + safety.flagged_count + " flagged</span></div>" +
       (flaggedTokens.length
         ? '<div class="rows">' + flaggedTokens.map((t) =>
@@ -1031,7 +1031,7 @@ function portfolioResultHtml(d, extra) {
         : "");
 
   return (
-    '<section class="card card-tint-violet span-12">' +
+    '<section class="card span-12">' +
       '<div class="wallet-bar">' +
         '<div class="wallet-id">' + svgIcon("wallet", "md") + '<span class="mono">' + esc(shortAddr(d.address)) + "</span></div>" +
         '<div class="wallet-actions">' +
@@ -1042,7 +1042,7 @@ function portfolioResultHtml(d, extra) {
       "</div>" +
     "</section>" +
 
-    '<section class="card card-hero card-tint-violet span-12">' +
+    '<section class="card card-hero span-12">' +
       '<div class="card-head"><h2>Portfolio Value</h2><span class="head-badge">' + svgIcon("clock", "sm") + (d.updated_at ? relTime(d.updated_at) : "Live") + "</span></div>" +
       '<div class="big">' + fmtUsd(d.total_value_usd) + "</div>" +
       '<p class="hero-sub"><span>' + holdings.length + " fungible SPL tokens</span><span>·</span><span>" + mainHoldings.length + " liquid (&ge;$1)</span></p>" +
@@ -1053,7 +1053,7 @@ function portfolioResultHtml(d, extra) {
     rwaCard +
     safetyCard +
 
-    '<section class="card card-tint-green span-12">' +
+    '<section class="card span-12">' +
       '<div class="card-head"><h2>Holdings</h2><span class="head-badge">7d chart · safety</span></div>' +
       holdingsBody +
       (d.note ? '<p class="fine">' + esc(d.note) + "</p>" : "") +
@@ -1204,8 +1204,8 @@ function sigRow(s) {
       '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
       '<div class="mpills"><span class="mpill">' + svgIcon("activity", "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>" +
     "</div>" +
-    '<div class="num"><div class="t1">' + chip(s.change_24h_pct) + "</div>" +
-    '<div class="t2">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : "") + "</div></div>" +
+    '<div class="num"><div class="t1">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : (s.change_24h_pct != null ? chip(s.change_24h_pct) : "–")) + "</div>" +
+    '<div class="t2">' + (s.volume_24h_usd != null ? chip(s.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
     rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
   "</div>";
 }
@@ -1347,7 +1347,7 @@ async function loadAlertsView() {
   if (!syms.includes(state.chartSymbol)) state.chartSymbol = syms[0];
 
   $("#alert-root").innerHTML =
-    '<section class="card card-tint-sky span-7">' +
+    '<section class="card span-7">' +
       '<div class="chart-head"><h2>Price Chart</h2>' +
         '<select id="sym-select" class="sym" aria-label="Pick a coin">' +
         syms.map((s) => '<option value="' + esc(s) + '"' + (s === state.chartSymbol ? " selected" : "") + ">" + esc(s) + "</option>").join("") +
@@ -1369,7 +1369,7 @@ async function loadAlertsView() {
       '<p class="fine">' + esc(t.disclaimer || "Trend signals are computed from past data, not predictions.") + "</p>" +
     "</section>" +
 
-    '<section class="card card-tint-green span-12">' +
+    '<section class="card span-12">' +
       '<div class="card-head"><h2>Trend Signals</h2><span class="head-badge">' + sigs.length + " tokens</span></div>" +
       '<div class="rows sig-list">' + sigs.map(sigItem).join("") + "</div>" +
     "</section>";

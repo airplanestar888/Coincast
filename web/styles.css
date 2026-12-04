@@ -446,53 +446,22 @@ body::before {
   gap: 6px;
 }
 
-/* Solana-themed 24h Pulse card */
+/* Light Editorial Brand Signatures (Solana & CoinGecko) inside unified light deck */
 .card-solana {
-  border: 1px solid rgba(196, 181, 253, 0.30);
-  border-bottom-color: rgba(15, 7, 38, 0.55);
-  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-bottom-color: rgba(124, 58, 237, 0.14);
   background:
-    radial-gradient(75% 80% at 96% 4%, rgba(20, 241, 149, 0.18), transparent 62%),
-    radial-gradient(55% 65% at 6% 96%, rgba(153, 69, 255, 0.30), transparent 60%),
-    linear-gradient(145deg, #1b103f 0%, #2c1666 54%, #3c1e86 100%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.18) inset,
-    0 -3px 0 rgba(12, 6, 30, 0.45) inset,
-    0 6px 14px rgba(27, 16, 63, 0.22),
-    0 18px 38px rgba(44, 22, 102, 0.26);
+    radial-gradient(72% 76% at 96% 4%, rgba(153, 69, 255, 0.095), transparent 62%),
+    radial-gradient(52% 62% at 4% 96%, rgba(20, 241, 149, 0.075), transparent 62%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 245, 255, 0.94) 100%);
 }
-@media (hover: hover) {
-  .card-solana:not(.is-receding):hover {
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.24) inset,
-      0 -3px 0 rgba(20, 241, 149, 0.24) inset,
-      0 10px 22px rgba(27, 16, 63, 0.26),
-      0 24px 46px rgba(60, 30, 134, 0.34);
-  }
-}
-
 .card-coingecko {
-  border: 1px solid rgba(190, 242, 100, 0.24);
-  border-bottom-color: rgba(5, 36, 20, 0.45);
-  color: #f0fdf4;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-bottom-color: rgba(22, 163, 74, 0.14);
   background:
-    radial-gradient(75% 80% at 96% 4%, rgba(141, 198, 63, 0.14), transparent 62%),
-    radial-gradient(55% 65% at 6% 96%, rgba(34, 197, 94, 0.12), transparent 60%),
-    linear-gradient(145deg, #113726 0%, #174631 54%, #1e573d 100%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.15) inset,
-    0 -3px 0 rgba(4, 24, 14, 0.38) inset,
-    0 6px 14px rgba(9, 44, 28, 0.18),
-    0 18px 38px rgba(16, 70, 45, 0.20);
-}
-@media (hover: hover) {
-  .card-coingecko:not(.is-receding):hover {
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.22) inset,
-      0 -3px 0 rgba(141, 198, 63, 0.26) inset,
-      0 10px 22px rgba(9, 44, 28, 0.26),
-      0 24px 46px rgba(23, 93, 59, 0.34);
-  }
+    radial-gradient(72% 76% at 96% 4%, rgba(141, 198, 63, 0.105), transparent 62%),
+    radial-gradient(52% 62% at 4% 96%, rgba(22, 163, 74, 0.055), transparent 62%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.97) 0%, rgba(246, 251, 248, 0.94) 100%);
 }
 
 .card-solana > *:not(.card-wm),
@@ -514,28 +483,28 @@ body::before {
   display: block;
 }
 .card-wm-sol svg {
-  width: 158px;
-  height: 158px;
+  width: 156px;
+  height: 156px;
   right: -20px;
   top: 16px;
   transform: rotate(-10deg);
-  opacity: 0.18;
+  opacity: 0.11;
 }
 .card-wm-cg img {
   position: absolute;
   display: block;
-  width: 174px;
-  height: 174px;
+  width: 170px;
+  height: 170px;
   right: -22px;
   bottom: -26px;
   border-radius: 50%;
   transform: rotate(-8deg);
-  opacity: 0.16;
-  filter: saturate(0.85);
+  opacity: 0.13;
+  filter: saturate(0.9);
 }
 @media (max-width: 520px) {
   .card-wm-sol svg { width: 132px; height: 132px; right: -18px; top: 14px; }
-  .card-wm-cg img { width: 144px; height: 144px; right: -20px; bottom: -22px; }
+  .card-wm-cg img { width: 142px; height: 142px; right: -20px; bottom: -22px; }
 }
 
 .sol-mark {
@@ -545,8 +514,8 @@ body::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(124, 58, 237, 0.09);
+  border: 1px solid rgba(124, 58, 237, 0.16);
   flex: none;
 }
 .sol-mark svg { width: 15px; height: 15px; display: block; }
@@ -559,171 +528,26 @@ body::before {
   justify-content: center;
   flex: none;
   overflow: hidden;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), 0 0 0 1.5px rgba(255, 255, 255, 0.24);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14), 0 0 0 1.5px rgba(22, 163, 74, 0.22);
 }
 .cg-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .card-solana .head-badge {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #e9d5ff;
+  background: rgba(124, 58, 237, 0.08);
+  border-color: rgba(124, 58, 237, 0.15);
+  color: #5b21b6;
 }
-.card-solana .hero-sub { color: #cbd5e1; }
-.card-solana .fine { color: #cbd5e1; }
-.card-solana .mpill {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #f1f5f9;
-}
-.card-solana .mpill .ico { color: #d8b4fe; }
-.card-solana .mpill.teal {
-  background: rgba(20, 241, 149, 0.16);
-  border-color: rgba(20, 241, 149, 0.28);
-  color: #a7f3d0;
-}
-.card-solana .mpill.teal .ico { color: #34d399; }
 .card-solana .pulse-box {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(124, 58, 237, 0.10);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
 }
-.card-solana .pulse-l { color: #d8b4fe; }
-.card-solana .pulse-v { color: #ffffff; }
-.card-solana .chip.up { background: rgba(20, 241, 149, 0.18); color: #6ee7b7; }
-.card-solana .chip.down { background: rgba(248, 113, 113, 0.22); color: #fecaca; }
-.card-solana .chip.flat { background: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
-.card-solana .preset-label { color: #d8b4fe; }
 .card-solana .preset-row { margin-top: auto; padding-top: 12px; }
-.card-solana .preset-btn {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #f5f3ff;
-}
-.card-solana .preset-btn:hover {
-  background: rgba(255, 255, 255, 0.20);
-  border-color: rgba(20, 241, 149, 0.55);
-}
 
 .card-coingecko .head-badge {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(190, 242, 100, 0.24);
-  color: #d9f99d;
-}
-.card-coingecko .desc { color: #d1fae5; }
-.card-coingecko .fine { color: #a7f3d0; }
-.card-coingecko input.wallet {
-  background: rgba(255, 255, 255, 0.96);
-  border-color: rgba(255, 255, 255, 0.45);
-}
-.card-coingecko input.wallet:focus {
-  border-color: #8dc63f;
-  box-shadow: 0 0 0 4px rgba(141, 198, 63, 0.28);
-}
-.card-coingecko .field .btn {
-  background: linear-gradient(135deg, #83c158 0%, #58b86a 100%);
-  color: #062814;
-  box-shadow: 0 4px 12px rgba(4, 24, 14, 0.22);
-}
-.card-coingecko .preset-label { color: #bef264; }
-.card-coingecko .preset-btn {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.20);
-  color: #f0fdf4;
-}
-.card-coingecko .preset-btn:hover {
-  background: rgba(255, 255, 255, 0.19);
-  border-color: rgba(141, 198, 63, 0.65);
-}
-.card-coingecko .watch-head { border-top-color: rgba(255, 255, 255, 0.15); }
-.card-coingecko .watch-title { color: #d9f99d; }
-.card-coingecko .rows .row { border-top-color: rgba(255, 255, 255, 0.11); }
-.card-coingecko .row.tap:hover { background: rgba(255, 255, 255, 0.08); }
-.card-coingecko .row.tap:active { background: rgba(255, 255, 255, 0.13); }
-.card-coingecko .t1,
-.card-coingecko .sig-types li { color: #f8fafc; }
-.card-coingecko .t1-sub,
-.card-coingecko .t2,
-.card-coingecko .chev { color: #bbf7d0; }
-.card-coingecko .mpill {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #dcfce7;
-}
-.card-coingecko .mpill .ico { color: #bef264; }
-.card-coingecko .chip.up { background: rgba(141, 198, 63, 0.24); color: #d9f99d; }
-.card-coingecko .chip.down { background: rgba(248, 113, 113, 0.24); color: #fecaca; }
-.card-coingecko .chip.flat { background: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
-.card-coingecko .watch-row-btn {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.20);
-  color: #ecfccb;
-}
-.card-coingecko .watch-row-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
-  border-color: rgba(190, 242, 100, 0.55);
-  color: #d9f99d;
-}
-.card-coingecko .watch-row-btn.is-saved {
-  background: rgba(141, 198, 63, 0.28);
-  border-color: rgba(190, 242, 100, 0.50);
-  color: #d9f99d;
-}
-.card-coingecko .tag { background: rgba(56, 189, 248, 0.20); color: #bae6fd; }
-.card-coingecko .tag.t-vol { background: rgba(192, 132, 252, 0.24); color: #e9d5ff; }
-.card-coingecko .tag.t-new { background: rgba(141, 198, 63, 0.26); color: #d9f99d; }
-
-/* Editorial frosted tinted glass panels harmonizing with CoinGecko & Solana heroes */
-[class*="card-tint-"] {
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.98) inset,
-    0 -2px 0 rgba(15, 23, 42, 0.035) inset,
-    0 6px 14px rgba(15, 23, 42, 0.045),
-    0 18px 36px rgba(15, 23, 42, 0.065);
-}
-.card-tint-green {
-  background:
-    radial-gradient(65% 70% at 98% 0%, rgba(16, 185, 129, 0.048), transparent 62%),
-    radial-gradient(50% 60% at 2% 100%, rgba(141, 198, 63, 0.03), transparent 60%),
-    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 251, 249, 0.96) 58%, rgba(241, 247, 243, 0.94) 100%);
-  border-bottom-color: rgba(16, 78, 50, 0.085);
-}
-.card-tint-violet {
-  background:
-    radial-gradient(65% 70% at 98% 0%, rgba(139, 92, 246, 0.045), transparent 62%),
-    radial-gradient(50% 60% at 2% 100%, rgba(20, 241, 149, 0.025), transparent 60%),
-    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 249, 254, 0.96) 58%, rgba(244, 241, 251, 0.94) 100%);
-  border-bottom-color: rgba(76, 29, 149, 0.085);
-}
-.card-tint-teal {
-  background:
-    radial-gradient(65% 70% at 98% 0%, rgba(20, 184, 166, 0.048), transparent 62%),
-    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 252, 252, 0.96) 58%, rgba(241, 248, 247, 0.94) 100%);
-  border-bottom-color: rgba(13, 148, 136, 0.085);
-}
-.card-tint-sky {
-  background:
-    radial-gradient(65% 70% at 98% 0%, rgba(14, 165, 233, 0.045), transparent 62%),
-    linear-gradient(158deg, rgba(255, 255, 255, 0.98) 0%, rgba(249, 252, 255, 0.96) 58%, rgba(242, 247, 252, 0.94) 100%);
-  border-bottom-color: rgba(2, 132, 199, 0.085);
-}
-[class*="card-tint-"] .head-badge {
-  background: rgba(255, 255, 255, 0.86);
-  border-color: rgba(15, 23, 42, 0.07);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-[class*="card-tint-"] .mpill,
-[class*="card-tint-"] .stat,
-[class*="card-tint-"] .watch-row-btn:not(.is-saved) {
-  background: rgba(255, 255, 255, 0.86);
-  border-color: rgba(15, 23, 42, 0.07);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-[class*="card-tint-"] .rows .row { border-top-color: rgba(15, 23, 42, 0.065); }
-[class*="card-tint-"] input.wallet { background: rgba(255, 255, 255, 0.96); }
-[class*="card-tint-"] .dust-toggle,
-[class*="card-tint-"] .market-more {
-  background: rgba(255, 255, 255, 0.88);
-  border-color: rgba(15, 23, 42, 0.08);
+  background: rgba(22, 163, 74, 0.08);
+  border-color: rgba(22, 163, 74, 0.16);
+  color: var(--green-deep);
 }
 
 /* ---------------- Rows ---------------- */
