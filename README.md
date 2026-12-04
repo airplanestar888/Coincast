@@ -9,19 +9,25 @@ which Solana NFT collections are heating up.
 
 ## What it does
 
-- **Portfolio** — paste a Solana wallet address, get its token balances,
-  PnL, and safety flags. Read-only. No wallet connect required, no import,
-  no account creation.
+- **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
+  sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
+  view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
+  filtering, and on-chain safety flags (`GT Score`, mint/freeze authority,
+  honeypot). Read-only — no signing or account creation.
 - **Live volume** — 24h trading volume for the Solana ecosystem, native volume
   (stablecoins excluded) vs total, and the most-traded coins.
-- **Gems** — new Solana pools that hit $1M FDV in the last 48h, with real
-  volume and liquidity filters so wash-traded ghosts don't reach the UI.
+- **Gems** — new Solana pools (`<=48h`) that hit $1M FDV, with real volume and
+  liquidity filters (`thin liquidity` warnings included) plus per-token safety
+  and 7-day charts.
 - **NFTs** — Solana collections ordered by 24h volume momentum, with detail
   views (floor, volume, owners, supply).
 - **Market weather** — CoinGecko's Fear & Greed Index (0–100) shown as a
-  weather card: clear skies for greed, clouds for neutral, storms for fear.
-- **Trend signals** — momentum labels computed from pool 24h change and
-  30-minute OHLC moves. These are **trend signals, not price predictions**.
+  weather card (`Clear skies`, `Partly cloudy`, `Stormy weather`) with a
+  7-day sentiment forecast strip.
+- **Trend signals & telemetry** — momentum labels computed from pool 24h
+  change and 30-minute OHLC moves alongside an interactive 24h candlestick
+  chart (`SOL` + trending tokens). These are **trend signals, not price
+  predictions**.
 
 ## Screenshots
 
@@ -73,26 +79,30 @@ served marked `"stale": true` instead of a blank screen. The frontend never
 falls back to sample data — if an endpoint is unreachable it shows an honest
 error state.
 
-Note: the portfolio/PnL/safety endpoints (`/onchain/wallets/...`) need a
-CoinGecko Analyst plan key or higher. The free Demo key works for volume, gems,
-NFTs, greed, and trends. This project is developed with an Analyst key.
+Note: the proxy calls `https://pro-api.coingecko.com/api/v3` with the
+`x-cg-pro-api-key` header and requires a CoinGecko Analyst plan key or higher
+(used by wallet balances, PnL, token safety, megafilter, and RWAs). Free Demo
+keys target `api.coingecko.com` and are not supported by this proxy as-is.
 
 ## How Solana is used
 
 - All market data is Solana-scoped: the `solana-ecosystem` category, Solana
-  onchain pools (GeckoTerminal), and Solana NFT collections.
-- Portfolio reads onchain SPL token balances for a pasted Solana address.
-- No wallet connection or transaction signing — the app is read-only by design,
-  so someone new to crypto can use it without a wallet.
+  on-chain pools, Solana NFT collections, and Solana RWA contract lookups.
+- Wallet Radar reads on-chain SPL token balances, PnL, and token authority
+  metadata (`mint_authority`, `freeze_authority`, holders, GT score) for any
+  pasted Solana address, URL `#<address>`, or optional read-only Phantom
+  public-key connect.
+- Completely read-only by design — no transaction signing or private keys, so
+  someone new to crypto can inspect wallets and tokens safely.
 
 ## Run it
 
 ```bash
 # 1. Clone and add your key (never commit it)
 git clone https://github.com/airplanestar888/Coincast.git
-cd COINCAST
+cd Coincast
 cp .env.example .env
-# edit .env and set COINGECKO_API_KEY (get one at https://www.coingecko.com/en/api)
+# edit .env and set COINGECKO_API_KEY (Analyst+ key for pro-api.coingecko.com)
 
 # 2. Start the backend (serves the API and the web UI on the same origin)
 cd server
@@ -111,7 +121,7 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
 
 ```
 .
-├── web/                  # Frontend — vanilla HTML/CSS/JS, iOS-style, English UI
+├── web/                  # Frontend — vanilla HTML/CSS/JS, Bento UI, SVG icons, English UI
 │   ├── index.html
 │   ├── app.js
 │   └── styles.css
@@ -129,12 +139,16 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
 
 - Trend signals describe what already happened (pool 24h change, OHLC
   close-to-close change). They are labelled as signals, never as forecasts.
+- Weather moods (`Clear skies`, `Partly cloudy`, `Stormy weather`) and safety
+  flags (`GT < 40`, mint/freeze authority, honeypot) are CoinCast computations
+  and mappings over CoinGecko data — not official CoinGecko ratings or
+  financial advice.
 - Gems use FDV because market cap is often null for unverified tokens, and
   pools with no real volume/liquidity are dropped.
 - `/api/volume` reports both `total_volume_24h_usd` (matches CoinGecko's
   `solana-ecosystem` category, which includes USDT/USDC/LINK) and
   `native_volume_24h_usd` (stablecoins excluded).
-- Data: CoinGecko. Attribution is shown in the UI.
+- Data: CoinGecko API & GeckoTerminal. Attribution is shown in the UI.
 
 ## Attribution
 
