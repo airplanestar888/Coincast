@@ -365,6 +365,8 @@ body::before {
 }
 .tag.t-vol { background: rgba(124, 58, 237, 0.12); color: var(--purple); }
 .tag.t-new { background: rgba(22, 163, 74, 0.14); color: var(--green-deep); }
+.tag.t-up { background: rgba(22, 163, 74, 0.12); color: var(--green-deep); }
+.tag.t-down { background: rgba(239, 68, 68, 0.12); color: var(--red-deep); }
 
 /* Compact metric pills replacing verbose text like "age 21 hours" */
 .mpills {

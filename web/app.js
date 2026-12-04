@@ -877,7 +877,7 @@ async function loadHome() {
       : "") +
 
     (topSigs.length
-      ? '<section class="card span-12"><div class="card-head"><h2>Top Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals →</button></div>' +
+      ? '<section class="card span-12"><div class="card-head"><h2><span class="tag">' + svgIcon("radar", "sm") + 'Live</span>Top Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals' + svgIcon("chevron", "sm") + "</button></div>" +
         '<div class="rows">' + topSigs.map(sigRow).join("") + "</div></section>"
       : "");
 
@@ -1260,19 +1260,27 @@ function normalizeSignal(s) {
   };
 }
 
+function sigDir(text) {
+  if (/down|sell|bear/i.test(text || "")) return { cls: " t-down", icon: "arrowDown" };
+  if (/up|buy|bull/i.test(text || "")) return { cls: " t-up", icon: "arrowUp" };
+  return { cls: "", icon: "activity" };
+}
+
 function sigItem(s) {
   const rank = SIG_RANK[s.strength];
   const hasStrength = rank != null;
   const dots = hasStrength
     ? Array.from({ length: 3 }, (_, i) => '<i class="' + (i < rank ? "on" : "") + '"></i>').join("")
     : "";
+  const dir = sigDir(s.tagText);
   const tag = s.tagText
-    ? '<span class="tag">' + svgIcon("activity", "sm") + esc(s.tagText) + "</span>"
+    ? '<span class="tag' + dir.cls + '">' + svgIcon(dir.icon, "sm") + esc(s.tagText) + "</span>"
     : SIG_TAG[s.type] ? SIG_TAG[s.type][0] : '<span class="tag">' + esc(dash(s.type, "signal")) + "</span>";
   const sym = dash(s.symbol || s.asset, "–");
-  const subParts = [];
-  if (s.volume_24h_usd != null) subParts.push("Vol " + fmtUsd(s.volume_24h_usd));
-  if (s.change_24h_pct != null) subParts.push(chipText(s.change_24h_pct));
+  const statPills = [
+    s.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(s.volume_24h_usd) + "</span>" : "",
+    s.change_24h_pct != null ? chip(s.change_24h_pct) : "",
+  ].filter(Boolean).join("");
 
   const tapCls = s.token_address ? " tap" : "";
   const tapAttr = s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '" title="Inspect token details & safety"' : "";
@@ -1287,7 +1295,7 @@ function sigItem(s) {
           (hasStrength ? '<span class="strength">' + dots + " " + esc(s.strength) + "</span>" : "") +
         "</div>" +
         (s.summary ? "<p>" + esc(s.summary) + "</p>" : "") +
-        (subParts.length ? '<p class="sig-sub">' + subParts.join(" · ") + "</p>" : "") +
+        (statPills ? '<div class="mpills" style="margin-top:6px">' + statPills + "</div>" : "") +
       "</div>" +
       rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
     "</div>"
@@ -1296,13 +1304,14 @@ function sigItem(s) {
 
 function sigRow(s) {
   const sym = dash(s.symbol || s.asset, "–");
+  const dir = sigDir(s.tagText);
   return rowCardHtml({
     cls: s.token_address ? "tap" : "",
     attr: s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '"' : "",
     title: s.token_address ? "Inspect token details & safety" : "",
     avatar: avatarHtml(s.image, sym),
     titleHtml: '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
-    subHtml: '<div class="mpills"><span class="mpill">' + svgIcon("activity", "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>",
+    subHtml: '<div class="mpills"><span class="mpill">' + svgIcon(dir.icon, "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>",
     numHtml: '<div class="t1">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : (s.change_24h_pct != null ? chip(s.change_24h_pct) : "–")) + "</div>" +
       '<div class="t2">' + (s.volume_24h_usd != null ? chip(s.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
     watchHtml: rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image),
@@ -1447,7 +1456,7 @@ async function loadAlertsView() {
 
   $("#alert-root").innerHTML =
     '<section class="card span-7">' +
-      '<div class="chart-head"><h2>Price Chart</h2>' +
+      '<div class="chart-head"><h2>' + svgIcon("activity", "md") + "Price Chart</h2>" +
         '<select id="sym-select" class="sym" aria-label="Pick a coin">' +
         syms.map((s) => '<option value="' + esc(s) + '"' + (s === state.chartSymbol ? " selected" : "") + ">" + esc(s) + "</option>").join("") +
         "</select></div>" +
@@ -1469,7 +1478,7 @@ async function loadAlertsView() {
     "</section>" +
 
     '<section class="card span-12">' +
-      '<div class="card-head"><h2>Trend Signals</h2><span class="head-badge">' + sigs.length + " tokens</span></div>" +
+      '<div class="card-head"><h2><span class="tag">' + svgIcon("radar", "sm") + 'Live</span>Trend Signals</h2><span class="head-badge">' + svgIcon("activity", "sm") + sigs.length + " tokens</span></div>" +
       '<div class="rows sig-list">' + sigs.map(sigItem).join("") + "</div>" +
     "</section>";
 
