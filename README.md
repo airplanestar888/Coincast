@@ -25,13 +25,13 @@ which Solana NFT collections are heating up.
 
 ## Screenshots
 
-| Home — market weather | Market |
+| Forecast — market weather & pulse | Wallet radar — PnL, RWA & safety |
 | --- | --- |
-| ![Home](docs/screenshots/home-weather.png) | ![Market](docs/screenshots/market.png) |
+| ![Forecast](docs/screenshots/home-weather.png) | ![Wallet radar](docs/screenshots/wallet-radar.png) |
 
-| Token detail | NFT collection |
+| Token detail — safety & 7d chart | Signals — 24h candlestick telemetry |
 | --- | --- |
-| ![Token detail](docs/screenshots/token-detail.png) | ![NFT collection](docs/screenshots/nft-detail.png) |
+| ![Token detail](docs/screenshots/token-detail.png) | ![Signals](docs/screenshots/signals-telemetry.png) |
 
 ## Built from 1 December 2026
 
@@ -43,7 +43,7 @@ with the initial import on 3 December; everything after that is committed on
 - Solana wallet flow: balances, PnL, safety flags, and RWA detection.
 - Market weather from the CoinGecko Fear & Greed Index.
 - Market data: volume, new gems, NFT collections, trend signals, token charts.
-- Vanilla-JS iOS-style frontend, detail sheets, and the live smoke test.
+- Responsive Bento UI with SVG iconography, detail sheets, and the live smoke test.
 
 ## How the CoinGecko API is used
 
@@ -57,7 +57,7 @@ proxy so the API key never leaves the server; the frontend only calls `/api/...`
 | `GET /api/safety?address=` | `/onchain/networks/solana/tokens/{address}/info` |
 | `GET /api/tokens/multi?addresses=` | `/onchain/networks/solana/tokens/multi/{addresses}` |
 | `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` |
-| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info`, `/pools` |
+| `GET /api/token/:address` | `/coins/solana/contract/{address}` + `/onchain/networks/solana/tokens/{address}` (`/info`, `/pools`) |
 | `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` |
 | `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` |
 | `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` |
