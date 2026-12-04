@@ -661,33 +661,12 @@ function solWatermarkHtml(uid) {
   return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid, ["#c084fc", "#5eead4", "#ffffff"]) + "</span>";
 }
 
-function cgCutoutSvg(uid) {
-  const mid = "cgm-" + uid;
-  const cid = "cgc-" + uid;
-  return '<svg viewBox="0 0 100 100" fill="none">' +
-    "<defs>" +
-      '<clipPath id="' + cid + '"><circle cx="50" cy="50" r="44"/></clipPath>' +
-      '<mask id="' + mid + '">' +
-        '<circle cx="50" cy="50" r="44" fill="white"/>' +
-        '<g clip-path="url(#' + cid + ')">' +
-          '<path d="M25 94C23 68 26 40 41 27C54 16 73 19 82 32C87 40 86 50 77 56C70 61 58 63 50 61C47 71 46 83 47 94Z" fill="black"/>' +
-          '<circle cx="64" cy="34" r="6.2" fill="white"/>' +
-          '<circle cx="65.5" cy="34" r="2.7" fill="black"/>' +
-          '<path d="M59 48Q71 52 82 46" stroke="white" stroke-width="2.8" stroke-linecap="round" fill="none"/>' +
-        "</g>" +
-      "</mask>" +
-    "</defs>" +
-    '<circle cx="50" cy="50" r="44" fill="currentColor" mask="url(#' + mid + ')"/>' +
-    '<circle cx="50" cy="50" r="44" stroke="currentColor" stroke-opacity="0.35" stroke-width="2" fill="none"/>' +
-  "</svg>";
+function cgMarkHtml() {
+  return '<span class="cg-mark" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
 }
 
-function cgMarkHtml(uid) {
-  return '<span class="cg-mark" aria-hidden="true">' + cgCutoutSvg("mk-" + uid) + "</span>";
-}
-
-function cgWatermarkHtml(uid) {
-  return '<span class="card-wm card-wm-cg" aria-hidden="true">' + cgCutoutSvg("wm-" + uid) + "</span>";
+function cgWatermarkHtml() {
+  return '<span class="card-wm card-wm-cg" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
 }
 
 function safetyScannerCardHtml() {
@@ -698,8 +677,8 @@ function safetyScannerCardHtml() {
   const watched = getWatchlist();
   return (
     '<section class="card card-coingecko span-12">' +
-      cgWatermarkHtml("scanner") +
-      '<div class="card-head"><h2>' + cgMarkHtml("scanner") + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
+      cgWatermarkHtml() +
+      '<div class="card-head"><h2>' + cgMarkHtml() + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
       '<p class="desc">Paste any Solana token contract address before buying to scan mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
       '<form id="token-scan-form" autocomplete="off">' +
         '<div class="field">' +
@@ -1379,8 +1358,8 @@ async function loadAlertsView() {
     "</section>" +
 
     '<section class="card card-coingecko span-5">' +
-      cgWatermarkHtml("guide") +
-      '<div class="card-head"><h2>' + cgMarkHtml("guide") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
+      cgWatermarkHtml() +
+      '<div class="card-head"><h2>' + cgMarkHtml() + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
       '<p class="desc">Signals summarize observed momentum and liquidity turnover from the last 24 hours:</p>' +
       '<ul class="sig-types">' +
         "<li>" + SIG_TAG.momentum[0] + " steady multi-hour buying &amp; selling</li>" +
