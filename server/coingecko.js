@@ -262,7 +262,12 @@ const walletPnl = (address, { network = 'solana', perPage = 300 } = {}) =>
     per_page: perPage,
   });
 
+const onchainToken = (address) => cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}`);
+
 const onchainTokenInfo = (address) => cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/info`);
+
+const onchainTokenPools = (address) =>
+  cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/pools`, { page: 1, include: 'dex' });
 
 const tokensMulti = (addresses) =>
   cgGet(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(addresses)}`);
@@ -278,7 +283,7 @@ const rwaIssuer = (id) => cgGet(`/rwas/issuers/${encodeURIComponent(id)}`);
 
 const gtTokenInfo = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/info`);
 
-const gtTokenPools = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/pools?page=1`);
+const gtTokenPools = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/pools?page=1&include=dex`);
 
 /* ------------------------------------------------------------------ */
 /* Shared shaping helpers                                              */
@@ -405,6 +410,7 @@ async function getPortfolio(address) {
     prev.balance = b1 !== null && b2 !== null ? b1 + b2 : (b1 ?? b2);
     prev.value_usd = v1 !== null && v2 !== null ? v1 + v2 : (v1 ?? v2);
     prev.price_usd = num(prev.price_usd) ?? num(token.price_usd);
+    prev.total_reserve_in_usd = num(prev.total_reserve_in_usd) ?? num(token.total_reserve_in_usd);
     prev.h24_price_change_percentage =
       num(prev.h24_price_change_percentage) ?? num(token.h24_price_change_percentage);
     prev.symbol = prev.symbol ?? token.symbol;
@@ -424,6 +430,7 @@ async function getPortfolio(address) {
       balance: num(token.balance),
       price_usd: num(token.price_usd),
       value_usd: num(token.value_usd),
+      reserve_in_usd: num(token.total_reserve_in_usd),
       change_24h_pct: num(token.h24_price_change_percentage),
     }))
     // Biggest position first: that is the only order a first-time user can read.
@@ -652,6 +659,13 @@ function topPoolAttributes(payload) {
   return (withAge ?? rows[0])?.attributes ?? null;
 }
 
+const NATIVE_SOL_SYSTEM = '11111111111111111111111111111111';
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+function resolveMintAddress(address) {
+  return address === NATIVE_SOL_SYSTEM ? WRAPPED_SOL_MINT : address;
+}
+
 /**
  * Full CoinGecko contract metadata + the market numbers GeckoTerminal has for
  * the token. Tokens that are not listed on CoinGecko yet (most fresh pools)
@@ -659,29 +673,32 @@ function topPoolAttributes(payload) {
  * straight from a gems card.
  */
 async function getToken(address) {
-  const [contract, info, pools] = await Promise.all([
-    coinContract(address).catch((err) => {
+  const lookupAddr = resolveMintAddress(address);
+  const [contract, cgToken, cgInfo, cgPools] = await Promise.all([
+    coinContract(lookupAddr).catch((err) => {
       if (err.status === 404) return null;
       throw err;
     }),
-    gtTokenInfo(address).catch(() => null),
-    gtTokenPools(address).catch(() => null),
+    onchainToken(lookupAddr).catch(() => null),
+    onchainTokenInfo(lookupAddr).catch(() => null),
+    onchainTokenPools(lookupAddr).catch(() => null),
   ]);
 
+  // Fall back to public GeckoTerminal only when CoinGecko Pro returns no pools.
+  const pools = cgPools?.data?.length ? cgPools : await gtTokenPools(lookupAddr).catch(() => null);
   const poolRows = Array.isArray(pools?.data) ? pools.data : [];
-  // A token that is not listed on CoinGecko yet still has its pool data on
-  // GeckoTerminal: price, FDV, volume and the base token's image/name all live
-  // in the pools response, so a fresh gem can open a detail page too.
-  if (!contract && !info?.data && !poolRows.length) {
+  if (!contract && !cgToken?.data && !cgInfo?.data && !poolRows.length) {
     throw new UpstreamError(`Token ${address} not found`, 404);
   }
 
-  const gtAttrs = info?.data?.attributes ?? null;
+  const cgTokenAttrs = cgToken?.data?.attributes ?? null;
+  const cgAttrs = cgInfo?.data?.attributes ?? null;
+  const poolIncluded = indexIncluded(pools?.included);
   const poolAttrs = topPoolAttributes(pools);
-  const baseToken = indexIncluded(pools?.included).get(poolRows[0]?.relationships?.base_token?.data?.id);
+  const poolWithAge = poolRows.find((row) => typeof row?.attributes?.pool_created_at === 'string' && row.attributes.pool_created_at) ?? poolRows[0];
+  const dexName = poolIncluded.get(poolWithAge?.relationships?.dex?.data?.id)?.attributes?.name ?? null;
+  const baseToken = poolIncluded.get(poolRows[0]?.relationships?.base_token?.data?.id);
   const baseAttrs = baseToken?.attributes ?? null;
-  // Pool names look like "GOTF / USDC" — the part before "/" is the token name
-  // when neither CoinGecko nor GeckoTerminal's token record has it yet.
   const poolBaseName = (attrs) => {
     const n = attrs?.name;
     if (typeof n !== 'string') return null;
@@ -690,28 +707,40 @@ async function getToken(address) {
   };
   const market = contract?.market_data ?? null;
   const poolCreatedAt = poolAttrs?.pool_created_at ?? null;
-  const twitterHandle = contract?.links?.twitter_screen_name || gtAttrs?.twitter_handle || null;
+  const twitterHandle = contract?.links?.twitter_screen_name || cgAttrs?.twitter_handle || null;
   const homepage = contract?.links?.homepage?.find((url) => typeof url === 'string' && url);
+  const resolvedAddress = contract?.platforms?.solana ?? cgTokenAttrs?.address ?? cgAttrs?.address ?? baseAttrs?.address ?? lookupAddr;
 
   return {
-    address: contract?.platforms?.solana ?? gtAttrs?.address ?? baseAttrs?.address ?? address,
-    name: contract?.name ?? gtAttrs?.name ?? baseAttrs?.name ?? poolBaseName(poolAttrs),
-    symbol: contract?.symbol ? String(contract.symbol).toUpperCase() : gtAttrs?.symbol ?? baseAttrs?.symbol ?? (poolBaseName(poolAttrs) ? poolBaseName(poolAttrs).toUpperCase() : null),
-    logo: contract?.image?.large ?? gtAttrs?.image?.large ?? gtAttrs?.image_url ?? baseAttrs?.image_url ?? null,
+    address: resolvedAddress,
+    name: contract?.name ?? cgTokenAttrs?.name ?? cgAttrs?.name ?? baseAttrs?.name ?? poolBaseName(poolAttrs),
+    symbol: contract?.symbol
+      ? String(contract.symbol).toUpperCase()
+      : cgTokenAttrs?.symbol
+        ? String(cgTokenAttrs.symbol).toUpperCase()
+        : cgAttrs?.symbol
+          ? String(cgAttrs.symbol).toUpperCase()
+          : baseAttrs?.symbol ?? (poolBaseName(poolAttrs) ? poolBaseName(poolAttrs).toUpperCase() : null),
+    logo: contract?.image?.large ?? cgTokenAttrs?.image_url ?? cgAttrs?.image?.large ?? cgAttrs?.image_url ?? baseAttrs?.image_url ?? null,
+    dex: dexName,
     links: {
-      website: homepage ?? gtAttrs?.websites?.[0] ?? baseAttrs?.websites?.[0] ?? null,
+      website: homepage ?? cgAttrs?.websites?.[0] ?? baseAttrs?.websites?.[0] ?? null,
       twitter: twitterHandle ? `https://x.com/${twitterHandle}` : null,
+      solscan: `https://solscan.io/token/${resolvedAddress}`,
+      geckoterminal: `https://www.geckoterminal.com/solana/tokens/${resolvedAddress}`,
+      coingecko: contract?.id ? `https://www.coingecko.com/en/coins/${contract.id}` : null,
     },
-    price_usd: num(market?.current_price?.usd) ?? num(gtAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd),
-    fdv_usd: num(market?.fully_diluted_valuation?.usd) ?? num(gtAttrs?.fdv_usd) ?? num(poolAttrs?.fdv_usd),
-    market_cap_usd: num(market?.market_cap?.usd) ?? num(gtAttrs?.market_cap_usd) ?? num(poolAttrs?.market_cap_usd),
+    price_usd: num(market?.current_price?.usd) ?? num(cgTokenAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd),
+    fdv_usd: num(market?.fully_diluted_valuation?.usd) ?? num(cgTokenAttrs?.fdv_usd) ?? num(poolAttrs?.fdv_usd),
+    market_cap_usd: num(market?.market_cap?.usd) ?? num(cgTokenAttrs?.market_cap_usd) ?? num(poolAttrs?.market_cap_usd),
     volume_24h_usd:
-      num(market?.total_volume?.usd) ?? num(gtAttrs?.volume_usd?.h24) ?? num(poolAttrs?.volume_usd?.h24),
+      num(market?.total_volume?.usd) ?? num(cgTokenAttrs?.volume_usd?.h24) ?? num(poolAttrs?.volume_usd?.h24),
+    reserve_in_usd: num(poolAttrs?.reserve_in_usd) ?? num(cgTokenAttrs?.total_reserve_in_usd),
+    change_24h_pct: num(market?.price_change_percentage_24h) ?? num(poolAttrs?.price_change_percentage?.h24),
     pool_created_at: poolCreatedAt,
     age_hours: hoursSince(poolCreatedAt),
-    // GeckoTerminal exposes holders only for some tokens; null (not 0, not a
-    // string) when absent so the UI can hide the row.
-    holders: num(gtAttrs?.holders?.count),
+    holders: num(cgAttrs?.holders?.count),
+    safety: cgAttrs ? shapeTokenSafety(cgAttrs, resolvedAddress) : null,
   };
 }
 
@@ -765,12 +794,59 @@ async function getPnl(address) {
 
 const SAFETY_CHECK_LIMIT = 8;
 
+function isFlagYes(value) {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === 'yes' || normalized === 'true' || normalized === 'on';
+  }
+  return false;
+}
+
 function safetyFlagsFor(attrs) {
   const flags = [];
-  if (attrs.mint_authority) flags.push('mint_authority');
-  if (attrs.freeze_authority) flags.push('freeze_authority');
-  if (attrs.is_honeypot) flags.push('honeypot');
+  if (isFlagYes(attrs.mint_authority)) flags.push('mint_authority');
+  if (isFlagYes(attrs.freeze_authority)) flags.push('freeze_authority');
+  if (isFlagYes(attrs.is_honeypot)) flags.push('honeypot');
   return flags;
+}
+
+/** Normalizes CoinGecko on-chain token info safety attributes into one shape. */
+function shapeTokenSafety(attrs, address) {
+  if (!attrs) {
+    return {
+      address,
+      symbol: null,
+      name: null,
+      image: null,
+      gt_score: null,
+      gt_verified: false,
+      is_honeypot: false,
+      honeypot_status: null,
+      mint_authority: false,
+      freeze_authority: false,
+      developer_holding_percentage: null,
+      top_10_holders_pct: null,
+      holders_count: null,
+      flags: [],
+    };
+  }
+  return {
+    address,
+    symbol: attrs.symbol ?? null,
+    name: attrs.name ?? null,
+    image: attrs.image_url ?? null,
+    gt_score: num(attrs.gt_score),
+    gt_verified: Boolean(attrs.gt_verified),
+    is_honeypot: isFlagYes(attrs.is_honeypot),
+    honeypot_status: typeof attrs.is_honeypot === 'string' ? attrs.is_honeypot : (attrs.is_honeypot ? 'yes' : null),
+    mint_authority: isFlagYes(attrs.mint_authority),
+    freeze_authority: isFlagYes(attrs.freeze_authority),
+    developer_holding_percentage: num(attrs.developer_holding_percentage),
+    top_10_holders_pct: num(attrs.holders?.distribution_percentage?.top_10),
+    holders_count: num(attrs.holders?.count),
+    flags: safetyFlagsFor(attrs),
+  };
 }
 
 /**
@@ -788,28 +864,15 @@ async function getSafety(address) {
 
   const results = await Promise.all(
     ranked.map((token) =>
-      onchainTokenInfo(token.address)
+      onchainTokenInfo(resolveMintAddress(token.address))
         .then((info) => ({ address: token.address, info }))
         .catch(() => ({ address: token.address, info: null })),
     ),
   );
 
-  const tokens = results.map(({ address, info }) => {
-    const attrs = info?.data?.attributes ?? null;
-    return {
-      address,
-      symbol: attrs?.symbol ?? null,
-      name: attrs?.name ?? null,
-      image: attrs?.image_url ?? null,
-      gt_score: num(attrs?.gt_score),
-      gt_verified: Boolean(attrs?.gt_verified),
-      is_honeypot: Boolean(attrs?.is_honeypot),
-      mint_authority: attrs?.mint_authority ?? null,
-      freeze_authority: attrs?.freeze_authority ?? null,
-      developer_holding_percentage: num(attrs?.developer_holding_percentage),
-      flags: attrs ? safetyFlagsFor(attrs) : [],
-    };
-  });
+  const tokens = results.map(({ address: tokenAddr, info }) =>
+    shapeTokenSafety(info?.data?.attributes ?? null, tokenAddr),
+  );
 
   const flagged = tokens.filter(
     (token) => token.flags.length || (token.gt_score !== null && token.gt_score < 40),
@@ -902,7 +965,7 @@ async function getTokensMulti(addresses) {
  * build loads per expanded holding.
  */
 async function getTokenChart(address) {
-  const payload = await tokenOhlcvHour(address);
+  const payload = await tokenOhlcvHour(resolveMintAddress(address));
   const list = Array.isArray(payload?.data?.attributes?.ohlcv_list)
     ? payload.data.attributes.ohlcv_list
     : [];
@@ -1193,6 +1256,7 @@ async function getTrends() {
         const change = ohlcChange(candles);
         return {
           coingecko_coin_id: pool.coingecko_coin_id,
+          base_token_address: pool.base_token_address ?? null,
           symbol: pool.base_symbol ?? null,
           name: displayName(pool),
           // Kartu sinyal selalu punya kalimat yang terisi; tidak pernah null.
