@@ -1286,6 +1286,34 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   opacity: 0.78;
 }
 
+.pressure-box {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  padding: 9px 11px;
+  margin-bottom: 8px;
+}
+.pressure-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink2);
+  margin-bottom: 6px;
+}
+.pressure-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.08);
+  gap: 2px;
+}
+.pressure-buy { background: var(--green); height: 100%; border-radius: 2px; }
+.pressure-sell { background: var(--red); height: 100%; border-radius: 2px; }
+
 .watch-head {
   display: flex;
   align-items: center;

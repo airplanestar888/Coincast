@@ -737,6 +737,8 @@ async function getToken(address) {
       num(market?.total_volume?.usd) ?? num(cgTokenAttrs?.volume_usd?.h24) ?? num(poolAttrs?.volume_usd?.h24),
     reserve_in_usd: num(poolAttrs?.reserve_in_usd) ?? num(cgTokenAttrs?.total_reserve_in_usd),
     change_24h_pct: num(market?.price_change_percentage_24h) ?? num(poolAttrs?.price_change_percentage?.h24),
+    buys_24h: num(poolAttrs?.transactions?.h24?.buys),
+    sells_24h: num(poolAttrs?.transactions?.h24?.sells),
     pool_created_at: poolCreatedAt,
     age_hours: hoursSince(poolCreatedAt),
     holders: num(cgAttrs?.holders?.count),

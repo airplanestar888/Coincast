@@ -12,8 +12,8 @@ which Solana NFT collections are heating up.
 - **Pre-buy token safety scanner & watchlist** — paste any Solana token
   mint address (or share `#token:<mint>` links) to get an instant plain-language
   **Safety Verdict** (`Clear Forecast`, `Proceed with Caution`, `Storm Warning`),
-  save tokens to a live Watchlist powered by `/api/tokens/multi`, and jump to
-  Solscan, GeckoTerminal, or Jupiter.
+  24h buy/sell pressure, save tokens to a live Watchlist powered by
+  `/api/tokens/multi`, and jump to Solscan, GeckoTerminal, or Jupiter.
 - **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
   sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
@@ -51,12 +51,13 @@ with the initial import on 3 December; everything after that is committed on
 `main`. Built in this window:
 
 - Express proxy over CoinGecko with 14 endpoints and a 60s stale-if-error cache.
-- Solana wallet flow: balances, PnL, safety flags, and RWA detection.
-- Market weather from the CoinGecko Fear & Greed Index.
-- Market data: volume, new gems, NFT collections, trend signals, token charts.
-- Responsive Bento UI with SVG iconography, detail sheets, and the live smoke test.
+- Solana wallet flow: balances, PnL, safety flags, dust filtering, and RWA detection.
+- Pre-buy token safety scanner: mint/freeze checks, holder concentration, 24h buy/sell pressure, plain-language Safety Verdict, and Saved Watchlist.
+- Market weather from the CoinGecko Fear & Greed Index with a 7-day forecast strip.
+- Market data: volume, new gems, NFT collections, trend signals, and token charts.
+- Responsive 3D card-deck Bento UI with SVG iconography, detail sheets, and the live smoke test.
 
-## How the CoinGecko API is used
+## How Coingecko API is used
 
 Every number in the app comes from CoinGecko. The backend is a small Express
 proxy so the API key never leaves the server; the frontend only calls `/api/...`.

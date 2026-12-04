@@ -864,7 +864,7 @@ function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
   const issuers = [...new Set(matched.map((h) => rwaByAddr[h.token_address || h.address].issuer).filter(Boolean))];
   return (
     '<section class="card span-6">' +
-      '<div class="card-head"><h2>Tokenized Stocks &amp; RWA</h2><span class="head-badge">' + svgIcon("layers", "sm") + matched.length + " assets</span></div>" +
+      '<div class="card-head"><h2>Tokenized Stocks &amp; Real Assets</h2><span class="head-badge">' + svgIcon("layers", "sm") + matched.length + " assets</span></div>" +
       '<div class="big" style="font-size:26px;font-weight:800;margin:6px 0 4px">' + fmtUsd(rwaValue) + "</div>" +
       '<div class="mpills">' +
         '<span class="mpill teal">' + sharePct.toFixed(1) + "% of wallet</span>" +
@@ -888,10 +888,11 @@ function portfolioResultHtml(d, extra) {
   const pnlCard = hasPnl
     ? '<section class="card ' + (rwaCard ? "span-6" : "span-12") + '">' +
       '<div class="card-head"><h2>Profit &amp; Loss</h2><span class="head-badge">All-time</span></div>' +
+      '<p class="desc" style="margin-bottom:8px">Locked-in profit from past trades (Closed) vs. current holdings (Open).</p>' +
       '<div class="pnl-grid">' +
-        '<div class="stat"><div class="stat-l">Realized</div><div class="stat-v pnl ' + ((pnl.total_realized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_realized_pnl_usd) + "</div></div>" +
-        '<div class="stat"><div class="stat-l">Unrealized</div><div class="stat-v pnl ' + ((pnl.total_unrealized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_unrealized_pnl_usd) + "</div></div>" +
-        '<div class="stat"><div class="stat-l">Total PnL</div><div class="stat-v pnl ' + ((pnl.total_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_pnl_usd) + "</div></div>" +
+        '<div class="stat"><div class="stat-l">Closed P&amp;L</div><div class="stat-v pnl ' + ((pnl.total_realized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_realized_pnl_usd) + "</div></div>" +
+        '<div class="stat"><div class="stat-l">Open P&amp;L</div><div class="stat-v pnl ' + ((pnl.total_unrealized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_unrealized_pnl_usd) + "</div></div>" +
+        '<div class="stat"><div class="stat-l">Total P&amp;L</div><div class="stat-v pnl ' + ((pnl.total_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_pnl_usd) + "</div></div>" +
       "</div>" +
       '<p class="fine">Source: CoinGecko on-chain wallet PnL.</p>' +
       "</section>"
@@ -903,7 +904,7 @@ function portfolioResultHtml(d, extra) {
     : [];
   const safetyCard = safety && safety.checked
     ? '<section class="card span-12">' +
-      '<div class="card-head"><h2>On-Chain Safety Radar</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + safety.flagged_count + " flagged</span></div>" +
+      '<div class="card-head"><h2>Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + safety.flagged_count + " flagged</span></div>" +
       (flaggedTokens.length
         ? '<div class="rows">' + flaggedTokens.map((t) =>
             '<div class="row compact tap" data-gem-addr="' + esc(t.address) + '">' +
@@ -1315,6 +1316,9 @@ function computeSafetyVerdict(d) {
   const safe = d.safety;
   const liq = d.reserve_in_usd;
   const vol = d.volume_24h_usd;
+  const buys = d.buys_24h;
+  const sells = d.sells_24h;
+  const totalTrades = (buys ?? 0) + (sells ?? 0);
   const thinByRatio = liq != null && vol != null && vol > 0 && (liq / vol) < 0.01;
   const lowLiq = liq != null && liq < 10_000;
 
@@ -1325,10 +1329,13 @@ function computeSafetyVerdict(d) {
   if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low GeckoTerminal trust score (" + Math.round(safe.gt_score) + "/100).");
   if (liq != null && liq < 5_000 && (vol ?? 0) > 0) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
 
-  if (safe?.mint_authority) cautions.push("Mint authority is On (issuer can mint supply — normal for tokenized stocks, risky for memecoins).");
-  if (safe?.freeze_authority) cautions.push("Freeze authority is On (issuer can freeze token transfers).");
+  if (safe?.mint_authority) cautions.push("New coins can still be created by the issuer (normal for tokenized stocks, risky for memecoins).");
+  if (safe?.freeze_authority) cautions.push("Issuer can freeze token transfers in wallets.");
   if (safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 60) {
-    cautions.push("Concentrated supply: top 10 holders control " + numID(safe.top_10_holders_pct, 1, 1) + "%.");
+    cautions.push("Concentrated supply: top 10 wallets hold " + numID(safe.top_10_holders_pct, 1, 1) + "%.");
+  }
+  if (buys != null && sells != null && totalTrades >= 20 && sells >= buys * 1.8) {
+    cautions.push("Heavy selling in the last 24h (" + fmtCompact(sells) + " sells vs " + fmtCompact(buys) + " buys).");
   }
   if ((thinByRatio || lowLiq) && !severe.length) {
     cautions.push("Thin liquidity (" + fmtUsd(liq) + ") relative to 24h trading volume.");
@@ -1345,8 +1352,30 @@ function computeSafetyVerdict(d) {
     cls: "v-clear",
     icon: "shieldCheck",
     title: "Clear Forecast — No Major Red Flags",
-    reasons: ["Mint & freeze authorities are off, and no honeypot or severe liquidity warnings were detected."],
+    reasons: ["Supply is fixed (no minting), wallets cannot be frozen, and no severe liquidity warnings were found."],
   };
+}
+
+function buySellBarHtml(d) {
+  const buys = d.buys_24h;
+  const sells = d.sells_24h;
+  if (buys == null || sells == null || (buys + sells) <= 0) return "";
+  const total = buys + sells;
+  const buyPct = Math.round((buys / total) * 100);
+  const sellPct = 100 - buyPct;
+  const tone = buyPct >= 60 ? "Mostly buying" : sellPct >= 60 ? "Heavy selling" : "Balanced";
+  return (
+    '<div class="pressure-box">' +
+      '<div class="pressure-top">' +
+        '<span>' + svgIcon("activity", "sm") + "24h Activity: " + tone + "</span>" +
+        '<span>' + fmtCompact(buys) + " buys (" + buyPct + "%) · " + fmtCompact(sells) + " sells (" + sellPct + "%)</span>" +
+      "</div>" +
+      '<div class="pressure-bar" aria-label="24h buy vs sell ratio">' +
+        '<span class="pressure-buy" style="width:' + Math.max(4, buyPct) + '%"></span>' +
+        '<span class="pressure-sell" style="width:' + Math.max(4, sellPct) + '%"></span>' +
+      "</div>" +
+    "</div>"
+  );
 }
 
 function safetyVerdictHtml(d) {
@@ -1382,25 +1411,27 @@ function tokenDetailHtml(d) {
   ].filter(Boolean).join("");
 
   const pnlTiles = d.pnl
-    ? statTile("Realized PnL", '<span class="pnl ' + ((d.pnl.realized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(d.pnl.realized_pnl_usd) + "</span>") +
-      statTile("Unrealized PnL", '<span class="pnl ' + ((d.pnl.unrealized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(d.pnl.unrealized_pnl_usd) + "</span>") +
+    ? statTile("Closed profit", '<span class="pnl ' + ((d.pnl.realized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(d.pnl.realized_pnl_usd) + "</span>") +
+      statTile("Open profit", '<span class="pnl ' + ((d.pnl.unrealized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(d.pnl.unrealized_pnl_usd) + "</span>") +
       (d.pnl.avg_buy_price != null ? statTile("Avg buy", fmtPrice(d.pnl.avg_buy_price)) : "") +
       (d.pnl.buy_count != null ? statTile("Buys / Sells", numID(d.pnl.buy_count, 0, 0) + " / " + numID(d.pnl.sell_count || 0, 0, 0)) : "")
     : "";
 
   const safe = d.safety;
   const verdictBlock = safetyVerdictHtml(d);
-  const safetyRows = (safe || verdictBlock)
-    ? '<div class="dl-sec"><div class="dl-sec-h">' + svgIcon("shieldCheck", "sm") + "On-Chain Safety</div>" +
+  const pressureBlock = buySellBarHtml(d);
+  const safetyRows = (safe || verdictBlock || pressureBlock)
+    ? '<div class="dl-sec"><div class="dl-sec-h">' + svgIcon("shieldCheck", "sm") + "Safety &amp; Trade Check</div>" +
       verdictBlock +
+      pressureBlock +
       (safe
         ? '<div class="dl-grid">' +
-            (safe.gt_score != null ? statTile("GT Score", gtScoreBadge(safe.gt_score)) : "") +
-            statTile("Mint authority", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-            statTile("Freeze authority", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-            statTile("Honeypot", safe.is_honeypot ? '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Flagged</span>" : esc(dash(safe.honeypot_status, "Unknown"))) +
-            (safe.top_10_holders_pct != null ? statTile("Top 10 holders", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
-            (safe.developer_holding_percentage != null ? statTile("Creator share", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
+            (safe.gt_score != null ? statTile("Trust score", gtScoreBadge(safe.gt_score)) : "") +
+            statTile("New minting", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
+            statTile("Wallet freeze", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
+            statTile("Can sell? (Honeypot)", safe.is_honeypot ? '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>" : esc(dash(safe.honeypot_status, "Unknown"))) +
+            (safe.top_10_holders_pct != null ? statTile("Top 10 wallets", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
+            (safe.developer_holding_percentage != null ? statTile("Creator holds", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
           "</div>"
         : "") +
       "</div>"
@@ -1428,7 +1459,7 @@ function tokenDetailHtml(d) {
     '<div class="dl-grid">' +
       statTile("Price", fmtPrice(d.price_usd)) +
       statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
-      statTile("FDV", fmtUsd(d.fdv_usd), "layers") +
+      statTile("Full value (FDV)", fmtUsd(d.fdv_usd), "layers") +
       statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
       statTile("Market Cap", fmtUsd(d.market_cap_usd)) +
       pnlTiles +
