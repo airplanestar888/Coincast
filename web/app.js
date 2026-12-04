@@ -839,10 +839,6 @@ async function loadHome() {
     .filter((c) => c.volume_change_24h_pct > 0)
     .sort((a, b) => b.volume_change_24h_pct - a.volume_change_24h_pct)
     .slice(0, 3);
-  const topSigs = (t?.signals || [])
-    .map(normalizeSignal)
-    .sort((a, b) => (SIG_RANK[b.strength] || 0) - (SIG_RANK[a.strength] || 0))
-    .slice(0, 2);
 
   const solMarket = t && t.market;
   const quickPresets = WALLET_PRESETS.map((p) =>
@@ -874,11 +870,6 @@ async function loadHome() {
     (nftTop.length
       ? '<section class="card span-6"><div class="card-head"><h2>' + SIG_TAG.volume[0] + ' Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
         '<div class="rows">' + nftTop.map(nftRow).join("") + "</div></section>"
-      : "") +
-
-    (topSigs.length
-      ? '<section class="card span-12"><div class="card-head"><h2><span class="tag">' + svgIcon("radar", "sm") + 'Live</span>Top Signals</h2><button type="button" class="btn link" data-goto="alert">View chart &amp; signals' + svgIcon("chevron", "sm") + "</button></div>" +
-        '<div class="rows">' + topSigs.map(sigRow).join("") + "</div></section>"
       : "");
 
   refreshWatchlistBox();
@@ -1300,22 +1291,6 @@ function sigItem(s) {
       rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
     "</div>"
   );
-}
-
-function sigRow(s) {
-  const sym = dash(s.symbol || s.asset, "–");
-  const dir = sigDir(s.tagText);
-  return rowCardHtml({
-    cls: s.token_address ? "tap" : "",
-    attr: s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '"' : "",
-    title: s.token_address ? "Inspect token details & safety" : "",
-    avatar: avatarHtml(s.image, sym),
-    titleHtml: '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
-    subHtml: '<div class="mpills"><span class="mpill">' + svgIcon(dir.icon, "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>",
-    numHtml: '<div class="t1">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : (s.change_24h_pct != null ? chip(s.change_24h_pct) : "–")) + "</div>" +
-      '<div class="t2">' + (s.volume_24h_usd != null ? chip(s.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
-    watchHtml: rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image),
-  });
 }
 
 function chartSymbols(t) {
