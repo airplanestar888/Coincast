@@ -312,6 +312,22 @@ function updateIsland() {
 
 /* ---------------- Shared Row Renderers ---------------- */
 
+function rowCardHtml({ cls = "tap", attr = "", title = "", avatar, titleHtml, subHtml, numHtml, watchHtml = "" }) {
+  return '<div class="row' + (cls ? " " + cls : "") + '"' + attr + (title ? ' title="' + esc(title) + '"' : "") + ">" +
+    avatar +
+    '<div class="row-main">' +
+      '<div class="row-top">' +
+        titleHtml +
+        watchHtml +
+      "</div>" +
+      '<div class="row-sub">' +
+        '<div class="row-info">' + subHtml + "</div>" +
+        '<div class="num">' + numHtml + "</div>" +
+      "</div>" +
+    "</div>" +
+  "</div>";
+}
+
 function gemRow(g) {
   const sym = dash(g.base_symbol || g.symbol, "–");
   const nm = esc(dash(g.base_name || g.name, "–"));
@@ -325,16 +341,16 @@ function gemRow(g) {
     g.thin_liquidity ? '<span class="mpill warn" title="Pool liquidity is thin relative to 24h volume">' + svgIcon("droplet", "sm") + "Thin liq</span>" : "",
   ].filter(Boolean).join("");
 
-  return '<div class="row tap" data-gem-addr="' + esc(addr || "") + '" title="Inspect token details & safety">' +
-    avatarHtml(g.image, sym) +
-    '<div class="meta">' +
-      '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-      '<div class="mpills">' + pills + "</div>" +
-    "</div>" +
-    '<div class="num"><div class="t1">' + fmtPrice(g.price_usd) + "</div>" +
-    '<div class="t2">' + chip(g.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
-    rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image) +
-  "</div>";
+  return rowCardHtml({
+    attr: ' data-gem-addr="' + esc(addr || "") + '"',
+    title: "Inspect token details & safety",
+    avatar: avatarHtml(g.image, sym),
+    titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: '<div class="mpills">' + pills + "</div>",
+    numHtml: '<div class="t1">' + fmtPrice(g.price_usd) + "</div>" +
+      '<div class="t2">' + chip(g.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+    watchHtml: rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image),
+  });
 }
 
 function nftRow(c) {
@@ -345,15 +361,15 @@ function nftRow(c) {
     supply != null ? '<span class="mpill" title="Total supply">' + svgIcon("grid", "sm") + fmtCompact(supply) + "</span>" : "",
   ].filter(Boolean).join("");
 
-  return '<div class="row tap" data-nft-id="' + esc(c.id || "") + '" title="Inspect collection">' +
-    avatarHtml(c.image, dash(c.name, "?"), "nft") +
-    '<div class="meta">' +
-      '<div class="t1">' + esc(dash(c.name, "–")) + "</div>" +
-      '<div class="mpills">' + pills + "</div>" +
-    "</div>" +
-    '<div class="num"><div class="t1">' + fmtUsd(c.market_cap_usd) + "</div>" +
-    '<div class="t2">' + chip(c.volume_change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
-    rowWatchBtn({
+  return rowCardHtml({
+    attr: ' data-nft-id="' + esc(c.id || "") + '"',
+    title: "Inspect collection",
+    avatar: avatarHtml(c.image, dash(c.name, "?"), "nft"),
+    titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + "</div>",
+    subHtml: '<div class="mpills">' + pills + "</div>",
+    numHtml: '<div class="t1">' + fmtUsd(c.market_cap_usd) + "</div>" +
+      '<div class="t2">' + chip(c.volume_change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+    watchHtml: rowWatchBtn({
       kind: "nft",
       id: c.id,
       name: c.name,
@@ -363,8 +379,8 @@ function nftRow(c) {
       volume_24h_usd: c.volume_24h_usd,
       volume_change_24h_pct: c.volume_change_24h_pct,
       market_cap_usd: c.market_cap_usd,
-    }) +
-  "</div>";
+    }),
+  });
 }
 
 function volumeRow(t, maxVol) {
@@ -420,19 +436,17 @@ function holdingRow(h, ctx) {
     ? '<div class="t3 pnl ' + (pnl.total_pnl_usd >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_pnl_usd) + "</div>"
     : "";
 
-  return '<div class="row tap" data-gem-addr="' + esc(addr) + '" title="Inspect token details & safety">' +
-    avatarHtml(img, sym) +
-    '<div class="meta">' +
-      '<div class="t1">' + esc(dash(h.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-      '<div class="t2">' + (h.balance != null ? fmtBalance(h.balance) : "–") + " " + esc(sym) + " · " + fmtPrice(h.price_usd) + "</div>" +
-      badgeLine +
-    "</div>" +
-    '<div class="num"><div class="t1">' + fmtUsd(h.value_usd) + "</div>" +
-    '<div class="t2">' + chip(h.change_24h_pct) + "</div>" +
-    pnlLine +
-    "</div>" +
-    rowWatchBtn(addr, h.token || h.symbol, h.name, img) +
-  "</div>";
+  return rowCardHtml({
+    attr: ' data-gem-addr="' + esc(addr) + '"',
+    title: "Inspect token details & safety",
+    avatar: avatarHtml(img, sym),
+    titleHtml: '<div class="t1">' + esc(dash(h.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: '<div class="t2">' + (h.balance != null ? fmtBalance(h.balance) : "–") + " " + esc(sym) + " · " + fmtPrice(h.price_usd) + "</div>" + badgeLine,
+    numHtml: '<div class="t1">' + fmtUsd(h.value_usd) + "</div>" +
+      '<div class="t2">' + chip(h.change_24h_pct) + "</div>" +
+      pnlLine,
+    watchHtml: rowWatchBtn(addr, h.token || h.symbol, h.name, img),
+  });
 }
 
 function animateBars(root) {
@@ -689,16 +703,16 @@ function watchlistRowsHtml(items, liveByKey = {}) {
         live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
         supply != null ? '<span class="mpill" title="Total supply">' + svgIcon("grid", "sm") + fmtCompact(supply) + "</span>" : "",
       ].filter(Boolean).join("");
-      return '<div class="row tap" data-nft-id="' + esc(item.id) + '" title="Inspect collection">' +
-        avatarHtml(img, dash(live.name || item.name, "?"), "nft") +
-        '<div class="meta">' +
-          '<div class="t1">' + nm + "</div>" +
-          '<div class="mpills">' + (pills || '<span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT</span>") + "</div>" +
-        "</div>" +
-        '<div class="num"><div class="t1">' + (live.market_cap_usd != null ? fmtUsd(live.market_cap_usd) : (live.floor_price_usd != null ? fmtUsd(live.floor_price_usd) : "View")) + "</div>" +
-        '<div class="t2">' + (live.volume_change_24h_pct != null ? chip(live.volume_change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
-        rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }) +
-      "</div>";
+      return rowCardHtml({
+        attr: ' data-nft-id="' + esc(item.id) + '"',
+        title: "Inspect collection",
+        avatar: avatarHtml(img, dash(live.name || item.name, "?"), "nft"),
+        titleHtml: '<div class="t1">' + nm + "</div>",
+        subHtml: '<div class="mpills">' + (pills || '<span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT</span>") + "</div>",
+        numHtml: '<div class="t1">' + (live.market_cap_usd != null ? fmtUsd(live.market_cap_usd) : (live.floor_price_usd != null ? fmtUsd(live.floor_price_usd) : "View")) + "</div>" +
+          '<div class="t2">' + (live.volume_change_24h_pct != null ? chip(live.volume_change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+        watchHtml: rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }),
+      });
     }
     const sym = dash(live.symbol || item.symbol, "–");
     const nm = esc(dash(live.name || item.name, "–"));
@@ -708,16 +722,16 @@ function watchlistRowsHtml(items, liveByKey = {}) {
       live.reserve_in_usd != null ? '<span class="mpill" title="Liquidity">' + svgIcon("droplet", "sm") + fmtUsd(live.reserve_in_usd) + "</span>" : "",
       live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
     ].filter(Boolean).join("");
-    return '<div class="row tap" data-gem-addr="' + esc(item.address) + '" title="Inspect token details & safety">' +
-      avatarHtml(img, sym) +
-      '<div class="meta">' +
-        '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-        '<div class="mpills">' + (pills || '<span class="mpill mono">' + shortAddr(item.address) + "</span>") + "</div>" +
-      "</div>" +
-      '<div class="num"><div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
-      '<div class="t2">' + (live.change_24h_pct != null ? chip(live.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
-      rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img) +
-    "</div>";
+    return rowCardHtml({
+      attr: ' data-gem-addr="' + esc(item.address) + '"',
+      title: "Inspect token details & safety",
+      avatar: avatarHtml(img, sym),
+      titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+      subHtml: '<div class="mpills">' + (pills || '<span class="mpill mono">' + shortAddr(item.address) + "</span>") + "</div>",
+      numHtml: '<div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
+        '<div class="t2">' + (live.change_24h_pct != null ? chip(live.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+      watchHtml: rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img),
+    });
   }).join("") + "</div>";
 }
 
@@ -1282,18 +1296,17 @@ function sigItem(s) {
 
 function sigRow(s) {
   const sym = dash(s.symbol || s.asset, "–");
-  const tapCls = s.token_address ? " tap" : "";
-  const tapAttr = s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '" title="Inspect token details & safety"' : "";
-  return '<div class="row' + tapCls + '"' + tapAttr + ">" +
-    avatarHtml(s.image, sym) +
-    '<div class="meta">' +
-      '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-      '<div class="mpills"><span class="mpill">' + svgIcon("activity", "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>" +
-    "</div>" +
-    '<div class="num"><div class="t1">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : (s.change_24h_pct != null ? chip(s.change_24h_pct) : "–")) + "</div>" +
-    '<div class="t2">' + (s.volume_24h_usd != null ? chip(s.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
-    rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
-  "</div>";
+  return rowCardHtml({
+    cls: s.token_address ? "tap" : "",
+    attr: s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '"' : "",
+    title: s.token_address ? "Inspect token details & safety" : "",
+    avatar: avatarHtml(s.image, sym),
+    titleHtml: '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: '<div class="mpills"><span class="mpill">' + svgIcon("activity", "sm") + esc(dash(s.tagText, "signal")) + (s.strength ? " · " + esc(s.strength) : "") + "</span></div>",
+    numHtml: '<div class="t1">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : (s.change_24h_pct != null ? chip(s.change_24h_pct) : "–")) + "</div>" +
+      '<div class="t2">' + (s.volume_24h_usd != null ? chip(s.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+    watchHtml: rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image),
+  });
 }
 
 function chartSymbols(t) {

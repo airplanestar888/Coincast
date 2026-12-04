@@ -590,6 +590,41 @@ body::before {
 
 .row .meta { flex: 1; min-width: 0; }
 
+.row-main {
+  flex: 1;
+  min-width: 0;
+}
+.row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.row-top .t1 {
+  flex: 1;
+  min-width: 0;
+}
+.row-sub {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.row-info {
+  flex: 1;
+  min-width: 0;
+}
+.row-info .mpills,
+.row-info .t2 {
+  margin-top: 0;
+}
+.row-main .watch-row-btn {
+  margin-top: 0;
+}
+
 .t1 {
   font-size: 14px;
   font-weight: 700;
@@ -617,7 +652,7 @@ body::before {
   text-align: right;
   flex: none;
   min-width: 0;
-  max-width: 42%;
+  max-width: 52%;
 }
 .num .t1 {
   font-size: 13.5px;
