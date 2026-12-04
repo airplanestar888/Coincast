@@ -644,6 +644,7 @@ async function refreshWatchlistBox() {
     }
   }
   $("#watchlist-box").innerHTML = watchlistRowsHtml(getWatchlist(), liveByAddr);
+  scheduleCardDepth();
 }
 
 async function loadHome() {
@@ -710,6 +711,7 @@ async function loadHome() {
       : "");
 
   refreshWatchlistBox();
+  scheduleCardDepth();
 }
 
 /* ---------------- MARKET ---------------- */
@@ -767,6 +769,7 @@ async function loadMarket() {
         "</section>"
       : "");
   animateBars($("#market-root"));
+  scheduleCardDepth();
 }
 
 /* ---------------- PORTFOLIO (Wallet Radar) ---------------- */
@@ -992,6 +995,7 @@ async function loadPortfolioView() {
   }
 
   root.innerHTML = portfolioResultHtml(data, pfContext);
+  scheduleCardDepth();
 
   const [pnlLive, safetyLive, rwaData] = await Promise.all([
     fetchApi("/api/pnl?address=" + encodeURIComponent(state.wallet), 15000),
@@ -1026,7 +1030,9 @@ async function loadPortfolioView() {
 
   if (state.tab === "portfolio" && state.wallet === data.address) {
     root.innerHTML = portfolioResultHtml(data, pfContext);
+  scheduleCardDepth();
   }
+  scheduleCardDepth();
 }
 
 /* ---------------- SIGNALS & OHLC CHART ---------------- */
@@ -1269,6 +1275,7 @@ async function loadAlertsView() {
     drawChart();
   });
   drawChart();
+  scheduleCardDepth();
 }
 
 /* ---------------- Detail Sheet (Token & NFT) ---------------- */
@@ -1662,7 +1669,10 @@ function bindEvents() {
 
     if (e.target.closest("#toggle-dust")) {
       showDustHoldings = !showDustHoldings;
-      if (pfData) $("#portfolio-root").innerHTML = portfolioResultHtml(pfData, pfContext);
+      if (pfData) {
+        $("#portfolio-root").innerHTML = portfolioResultHtml(pfData, pfContext);
+        scheduleCardDepth();
+      }
       return;
     }
 
@@ -1687,6 +1697,104 @@ function bindEvents() {
       history.replaceState(null, "", location.pathname);
       loadPortfolioView();
     }
+  });
+}
+
+/* ---------------- 3D Scroll Card Depth Engine ---------------- */
+
+const reducedMotionQuery = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function getLayoutTopInApp(el, app) {
+  let top = 0;
+  let cur = el;
+  while (cur && cur !== app) {
+    top += cur.offsetTop;
+    cur = cur.offsetParent;
+  }
+  return top;
+}
+
+function updateCardDepth() {
+  const app = $("#app");
+  if (!app) return;
+  const cards = $$(".view.active .card:not(.is-loading)", app);
+  if (!cards.length) return;
+
+  if (reducedMotionQuery && reducedMotionQuery.matches) {
+    for (const c of cards) {
+      c.style.transform = "";
+      c.style.opacity = "";
+      c.style.filter = "";
+      c.style.zIndex = "";
+      c.classList.remove("is-receding");
+    }
+    return;
+  }
+
+  const topbar = $(".topbar");
+  const headerH = topbar ? topbar.offsetHeight : 58;
+  const scrollY = app.scrollTop;
+  const viewH = app.clientHeight;
+
+  const metrics = cards.map((card) => ({
+    card,
+    top: getLayoutTopInApp(card, app),
+    h: card.offsetHeight,
+  }));
+
+  metrics.forEach(({ card, top, h }, idx) => {
+    const relTop = top - scrollY - headerH;
+    const relBottom = relTop + h;
+
+    // Recede backward into Z-depth as the card scrolls behind incoming cards.
+    let exit = 0;
+    if (h <= 420) {
+      if (relTop < 0) {
+        const exitRange = Math.max(190, h * 0.92);
+        exit = Math.min(1, Math.max(0, -relTop / exitRange));
+      }
+    } else if (relBottom < 300) {
+      // Keep tall list cards crisp while reading rows; tilt back only at the tail.
+      exit = Math.min(1, Math.max(0, 1 - relBottom / 300));
+    }
+
+    // Subtle forward pitch when entering from the bottom edge.
+    const distPastBottom = (top - scrollY) - viewH;
+    let enter = 0;
+    if (distPastBottom > -110 && distPastBottom < 160) {
+      enter = Math.min(1, Math.max(0, (distPastBottom + 110) / 220));
+    }
+
+    card.style.zIndex = String(idx + 1);
+
+    if (exit < 0.004 && enter < 0.004) {
+      card.style.transform = "";
+      card.style.opacity = "";
+      card.style.filter = "";
+      card.classList.remove("is-receding");
+      return;
+    }
+
+    const scale = 1 - exit * 0.13 - enter * 0.04;
+    const rotX = exit * 12 - enter * 5;
+    const ty = exit * Math.min(110, h * 0.36);
+    const opacity = 1 - exit * 0.48 - enter * 0.20;
+    const bright = 1 - exit * 0.09;
+
+    card.style.transform =
+      "perspective(950px) translate3d(0," + ty.toFixed(1) + "px,0) rotateX(" + rotX.toFixed(2) + "deg) scale(" + scale.toFixed(4) + ")";
+    card.style.opacity = opacity.toFixed(3);
+    card.style.filter = exit > 0.02 ? "brightness(" + bright.toFixed(3) + ")" : "";
+    card.classList.toggle("is-receding", exit > 0.35);
+  });
+}
+
+let depthRaf = 0;
+function scheduleCardDepth() {
+  if (depthRaf) return;
+  depthRaf = requestAnimationFrame(() => {
+    depthRaf = 0;
+    updateCardDepth();
   });
 }
 
@@ -1719,10 +1827,14 @@ function init() {
     LOADERS[state.tab]();
   }, REFRESH_MS);
 
+  const app = $("#app");
+  if (app) app.addEventListener("scroll", scheduleCardDepth, { passive: true });
+
   window.addEventListener("hashchange", () => applyHashRoute(false));
 
   window.addEventListener("resize", debounce(() => {
     if (state.tab === "alert") drawChart();
+    scheduleCardDepth();
   }, 150));
 }
 

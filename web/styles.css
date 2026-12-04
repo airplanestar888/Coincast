@@ -196,16 +196,18 @@ body::before {
 }
 
 .bento {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 14px;
   width: 100%;
 }
 
 @media (min-width: 840px) {
   .bento {
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 14px;
+    gap: 16px;
     align-items: start;
   }
   .span-12 { grid-column: span 12; }
@@ -215,18 +217,45 @@ body::before {
   .span-4  { grid-column: span 4; }
 }
 
-/* ---------------- Cards ---------------- */
+/* ---------------- Cards (3D Tactile Deck) ---------------- */
 
 .card {
+  position: relative;
   min-width: 0;
   max-width: 100%;
-  background: var(--glass);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 251, 255, 0.93) 100%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-bottom-color: rgba(15, 23, 42, 0.10);
   border-radius: var(--r-card);
   padding: 16px;
-  box-shadow: var(--shadow);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.95) inset,
+    0 -3px 0 rgba(15, 23, 42, 0.035) inset,
+    0 4px 10px rgba(15, 23, 42, 0.05),
+    0 16px 34px rgba(15, 23, 42, 0.08);
+  transform-style: preserve-3d;
+  transform-origin: 50% 85%;
+  transition: box-shadow 0.25s ease, filter 0.15s linear;
+  will-change: transform, opacity;
+}
+
+@media (hover: hover) {
+  .card:not(.is-receding):hover {
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 1) inset,
+      0 -3px 0 rgba(2, 132, 199, 0.08) inset,
+      0 8px 18px rgba(15, 23, 42, 0.07),
+      0 22px 44px rgba(2, 132, 199, 0.12);
+  }
+}
+
+.card.is-receding {
+  pointer-events: none;
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.06),
+    0 8px 18px rgba(15, 23, 42, 0.06);
 }
 
 .card.is-loading {
@@ -1291,6 +1320,11 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   .island, .view.active, .vbar i, .sheet, .sheet-backdrop, .dot.live, .weather-cloud, .weather-rain i {
     animation: none !important;
     transition: none !important;
+  }
+  .card {
+    transform: none !important;
+    opacity: 1 !important;
+    filter: none !important;
   }
   .weather-rain, .weather-storm .weather-rain { display: none; }
 }
