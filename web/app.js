@@ -333,6 +333,7 @@ function gemRow(g) {
     "</div>" +
     '<div class="num"><div class="t1">' + fmtPrice(g.price_usd) + "</div>" +
     '<div class="t2">' + chip(g.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+    rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image) +
   "</div>";
 }
 
@@ -419,6 +420,7 @@ function holdingRow(h, ctx) {
     '<div class="t2">' + chip(h.change_24h_pct) + "</div>" +
     pnlLine +
     "</div>" +
+    rowWatchBtn(addr, h.token || h.symbol, h.name, img) +
   "</div>";
 }
 
@@ -563,6 +565,47 @@ function isWatchlisted(addr) {
   return getWatchlist().some((x) => x.address === addr);
 }
 
+const tokenMetaRegistry = Object.create(null);
+
+function registerTokenMeta(addr, sym, name, logo) {
+  if (!addr || !SOLANA_ADDR_RE.test(addr)) return;
+  const prev = tokenMetaRegistry[addr] || {};
+  tokenMetaRegistry[addr] = {
+    address: addr,
+    symbol: sym && sym !== "–" ? sym : prev.symbol || "?",
+    name: name && name !== "–" ? name : prev.name || sym || "Token",
+    logo: logo || prev.logo || null,
+  };
+}
+
+function rowWatchBtn(addr, sym, name, logo) {
+  if (!addr || !SOLANA_ADDR_RE.test(addr)) return "";
+  registerTokenMeta(addr, sym, name, logo);
+  const saved = isWatchlisted(addr);
+  const label = saved ? "Remove from Watchlist" : "Save to Watchlist";
+  return '<button type="button" class="watch-row-btn' + (saved ? " is-saved" : "") + '" data-watch-addr="' + esc(addr) + '" aria-pressed="' + (saved ? "true" : "false") + '" title="' + label + '" aria-label="' + label + '">' +
+    svgIcon(saved ? "bookmarkFill" : "bookmark", "sm") +
+  "</button>";
+}
+
+function syncWatchButtons(addr, saved) {
+  if (!addr) return;
+  const label = saved ? "Remove from Watchlist" : "Save to Watchlist";
+  $$("[data-watch-addr]").forEach((btn) => {
+    if (btn.dataset.watchAddr !== addr) return;
+    btn.classList.toggle("is-saved", saved);
+    btn.setAttribute("aria-pressed", saved ? "true" : "false");
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML = svgIcon(saved ? "bookmarkFill" : "bookmark", "sm");
+  });
+  const modalBtn = $("#watch-toggle");
+  if (modalBtn && activeTokenData && activeTokenData.address === addr) {
+    modalBtn.classList.toggle("is-active", saved);
+    modalBtn.innerHTML = svgIcon(saved ? "bookmarkFill" : "bookmark", "sm") + (saved ? "Saved" : "Save");
+  }
+}
+
 function toggleWatchlistItem(token) {
   if (!token || !SOLANA_ADDR_RE.test(token.address)) return false;
   const current = getWatchlist();
@@ -576,7 +619,7 @@ function toggleWatchlistItem(token) {
 
 function watchlistRowsHtml(items, liveByAddr = {}) {
   if (!items.length) {
-    return '<p class="fine" style="margin-top:8px">No saved tokens yet — open any token and tap <strong>Save</strong> to track its live price &amp; liquidity here.</p>';
+    return '<p class="fine" style="margin-top:8px">No saved tokens yet — tap the bookmark icon on any coin or open a token and tap <strong>Save</strong> to track it here.</p>';
   }
   return '<div class="rows">' + items.map((item) => {
     const live = liveByAddr[item.address] || {};
@@ -596,6 +639,7 @@ function watchlistRowsHtml(items, liveByAddr = {}) {
       "</div>" +
       '<div class="num"><div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
       '<div class="t2"><span class="chev">' + svgIcon("chevron", "sm") + "</span></div></div>" +
+      rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img) +
     "</div>";
   }).join("") + "</div>";
 }
@@ -724,6 +768,70 @@ async function loadHome() {
 
 /* ---------------- MARKET ---------------- */
 
+const INITIAL_MARKET_ITEMS = 10;
+const marketExpanded = { volume: false, gems: false, nfts: false };
+let lastMarketState = null;
+
+function marketMoreBtn(key, total) {
+  if (total <= INITIAL_MARKET_ITEMS) return "";
+  const expanded = !!marketExpanded[key];
+  const extra = total - INITIAL_MARKET_ITEMS;
+  return '<button type="button" class="btn ghost sm market-more" data-market-more="' + key + '">' +
+    (expanded ? "Show less" : "Show all " + total + " (+" + extra + " more)") +
+  "</button>";
+}
+
+function renderMarketCards(v, gemsAll, nftsAll) {
+  const root = $("#market-root");
+  if (!root || !v) return;
+  const volAll = Array.isArray(v.tokens) ? v.tokens : [];
+  const maxVol = Math.max(1, ...volAll.map((t) => t.volume_24h_usd || 0));
+  const volShown = marketExpanded.volume ? volAll : volAll.slice(0, INITIAL_MARKET_ITEMS);
+  const gemsShown = marketExpanded.gems ? gemsAll : gemsAll.slice(0, INITIAL_MARKET_ITEMS);
+  const nftsShown = marketExpanded.nfts ? nftsAll : nftsAll.slice(0, INITIAL_MARKET_ITEMS);
+
+  root.innerHTML =
+    '<section class="card card-hero span-12">' +
+      '<div class="card-head"><h2>Solana Market Activity</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h window</span></div>" +
+      '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
+      '<div class="mpills" style="margin-top:6px">' +
+        '<span class="mpill teal">' + svgIcon("activity", "sm") + "Native: " + fmtUsd(v.native_volume_24h_usd) + "</span>" +
+        '<span class="mpill">' + svgIcon("layers", "sm") + "Stablecoins: " + fmtUsd(v.stablecoin_volume_24h_usd) + "</span>" +
+        '<span class="mpill">' + svgIcon("clock", "sm") + "Refreshes 60s</span>" +
+      "</div>" +
+      (v.note ? '<p class="fine">' + esc(v.note) + "</p>" : "") +
+    "</section>" +
+
+    (volAll.length
+      ? '<section class="card span-6">' +
+        '<div class="card-head"><h2>Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
+        '<p class="desc">Bar length reflects share of Solana ecosystem trading today.</p>' +
+        '<div class="rows">' + volShown.map((t) => volumeRow(t, maxVol)).join("") + "</div>" +
+        marketMoreBtn("volume", volAll.length) +
+      "</section>"
+      : "") +
+
+    (gemsAll.length
+      ? '<section class="card span-6">' +
+        '<div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
+        '<p class="desc">Wash-traded pools filtered out. Tap any token for safety checks or bookmark to save.</p>' +
+        '<div class="rows">' + gemsShown.map(gemRow).join("") + "</div>" +
+        marketMoreBtn("gems", gemsAll.length) +
+      "</section>"
+      : "") +
+
+    (nftsAll.length
+      ? '<section class="card span-12">' +
+        '<div class="card-head"><h2>Solana NFT Collections</h2><span class="head-badge">Sorted by 24h momentum</span></div>' +
+        '<p class="desc">Curated CoinGecko Solana collections. Tap a collection for floor, owners &amp; supply.</p>' +
+        '<div class="rows">' + nftsShown.map(nftRow).join("") + "</div>" +
+        marketMoreBtn("nfts", nftsAll.length) +
+      "</section>"
+      : "");
+  animateBars(root);
+  scheduleCardDepth();
+}
+
 async function loadMarket() {
   placeholderIfEmpty($("#market-root"), 4);
   const [v, g, n] = await Promise.all([
@@ -739,45 +847,10 @@ async function loadMarket() {
     return;
   }
 
-  const maxVol = Math.max(...v.tokens.map((t) => t.volume_24h_usd));
   const gemsAll = [...(g?.gems || [])].sort((a, b) => b.fdv_usd - a.fdv_usd);
   const nftsAll = [...(n?.collections || [])].sort((a, b) => b.volume_change_24h_pct - a.volume_change_24h_pct);
-
-  $("#market-root").innerHTML =
-    '<section class="card card-hero span-12">' +
-      '<div class="card-head"><h2>Solana Market Activity</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h window</span></div>" +
-      '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
-      '<div class="mpills" style="margin-top:6px">' +
-        '<span class="mpill teal">' + svgIcon("activity", "sm") + "Native: " + fmtUsd(v.native_volume_24h_usd) + "</span>" +
-        '<span class="mpill">' + svgIcon("layers", "sm") + "Stablecoins: " + fmtUsd(v.stablecoin_volume_24h_usd) + "</span>" +
-        '<span class="mpill">' + svgIcon("clock", "sm") + "Refreshes 60s</span>" +
-      "</div>" +
-      (v.note ? '<p class="fine">' + esc(v.note) + "</p>" : "") +
-    "</section>" +
-
-    '<section class="card span-6">' +
-      '<div class="card-head"><h2>Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol</span></div>" +
-      '<p class="desc">Bar length reflects share of Solana ecosystem trading today.</p>' +
-      '<div class="rows">' + v.tokens.map((t) => volumeRow(t, maxVol)).join("") + "</div>" +
-    "</section>" +
-
-    (gemsAll.length
-      ? '<section class="card span-6">' +
-        '<div class="card-head"><h2>' + SIG_TAG.new[0] + ' New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
-        '<p class="desc">Wash-traded pools filtered out. Tap any token for safety checks &amp; 7d price.</p>' +
-        '<div class="rows">' + gemsAll.map(gemRow).join("") + "</div>" +
-        "</section>"
-      : "") +
-
-    (nftsAll.length
-      ? '<section class="card span-12">' +
-        '<div class="card-head"><h2>Solana NFT Collections</h2><span class="head-badge">Sorted by 24h momentum</span></div>' +
-        '<p class="desc">Curated CoinGecko Solana collections. Tap a collection for floor, owners &amp; supply.</p>' +
-        '<div class="rows">' + nftsAll.map(nftRow).join("") + "</div>" +
-        "</section>"
-      : "");
-  animateBars($("#market-root"));
-  scheduleCardDepth();
+  lastMarketState = { v, gemsAll, nftsAll };
+  renderMarketCards(v, gemsAll, nftsAll);
 }
 
 /* ---------------- PORTFOLIO (Wallet Radar) ---------------- */
@@ -1096,6 +1169,7 @@ function sigItem(s) {
         (s.summary ? "<p>" + esc(s.summary) + "</p>" : "") +
         (subParts.length ? '<p class="sig-sub">' + subParts.join(" · ") + "</p>" : "") +
       "</div>" +
+      rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
     "</div>"
   );
 }
@@ -1112,6 +1186,7 @@ function sigRow(s) {
     "</div>" +
     '<div class="num"><div class="t1">' + chip(s.change_24h_pct) + "</div>" +
     '<div class="t2">' + (s.volume_24h_usd != null ? fmtUsd(s.volume_24h_usd) : "") + "</div></div>" +
+    rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
   "</div>";
 }
 
@@ -1636,10 +1711,30 @@ function bindEvents() {
     const watchBtn = e.target.closest("#watch-toggle");
     if (watchBtn && activeTokenData) {
       const added = toggleWatchlistItem(activeTokenData);
-      watchBtn.classList.toggle("is-active", added);
-      watchBtn.innerHTML = svgIcon(added ? "bookmarkFill" : "bookmark", "sm") + (added ? "Saved" : "Save");
+      syncWatchButtons(activeTokenData.address, added);
       toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
       refreshWatchlistBox();
+      return;
+    }
+
+    const rowWatchEl = e.target.closest("[data-watch-addr]");
+    if (rowWatchEl) {
+      const addr = rowWatchEl.dataset.watchAddr;
+      const meta = tokenMetaRegistry[addr] || { address: addr, symbol: "?", name: "Token", logo: null };
+      const added = toggleWatchlistItem(meta);
+      syncWatchButtons(addr, added);
+      toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
+      refreshWatchlistBox();
+      return;
+    }
+
+    const moreBtn = e.target.closest("[data-market-more]");
+    if (moreBtn) {
+      const key = moreBtn.dataset.marketMore;
+      if (key && key in marketExpanded && lastMarketState) {
+        marketExpanded[key] = !marketExpanded[key];
+        renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+      }
       return;
     }
 
