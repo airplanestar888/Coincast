@@ -744,6 +744,28 @@ body::before {
 }
 .num .t2 { margin-top: 4px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 
+.num-sub {
+  margin-top: 3.5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.num-sub b {
+  font-weight: 700;
+  color: var(--ink2);
+}
+
+.sig-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+
 /* Directional Chips */
 .chip {
   display: inline-flex;
