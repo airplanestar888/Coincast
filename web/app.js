@@ -537,13 +537,20 @@ function rainDropsHtml(count) {
   return out;
 }
 
-function weatherHistoryStrip(history) {
-  if (!Array.isArray(history) || !history.length) return "";
-  const days = history.slice(-7);
-  const todayUtcStr = new Date().toISOString().slice(0, 10);
-  const items = days.map((pt) => {
+let selectedWeatherDate = null;
+
+function formatSentimentTitle(sentiment, fallbackScore) {
+  const clean = String(sentiment || "").trim().replace(/[\s_-]+/g, " ");
+  if (!clean) return greedLabelFromScore(fallbackScore);
+  return clean.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function weatherHistoryStrip(days, activeIdx, todayUtcStr) {
+  if (!Array.isArray(days) || !days.length) return "";
+  const items = days.map((pt, idx) => {
     const dt = new Date(pt.date + "T00:00:00Z");
     const isToday = pt.date === todayUtcStr;
+    const isSelected = idx === activeIdx;
     const weekday = Number.isNaN(dt.getTime())
       ? pt.date.slice(-2)
       : dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
@@ -551,40 +558,81 @@ function weatherHistoryStrip(history) {
     const fullDate = Number.isNaN(dt.getTime())
       ? pt.date
       : dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-    const sentLabel = String(pt.sentiment || "").replace(/_/g, " ");
+    const sentLabel = formatSentimentTitle(pt.sentiment, pt.value);
     const k = weatherKey(pt.value);
     const ico = k === "clear" ? "sun" : k === "cloudy" ? "cloud" : "cloudRain";
-    return '<div class="w-day' + (isToday ? " today" : "") + '" title="' + esc(fullDate + ": " + Math.round(pt.value) + (sentLabel ? " (" + sentLabel + ")" : "")) + '">' +
-      "<span>" + esc(dayName) + "</span>" +
+    const cls = "w-day" + (isSelected ? " is-selected" : "") + (isToday ? " is-today" : "");
+    return '<button type="button" class="' + cls + '" data-weather-date="' + esc(pt.date) + '" aria-pressed="' + (isSelected ? "true" : "false") + '" title="' + esc("Click to view " + fullDate + ": " + Math.round(pt.value) + "° (" + sentLabel + ")") + '">' +
+      '<span class="w-day-lbl">' + esc(dayName) + "</span>" +
       svgIcon(ico, "sm") +
       '<span class="w-day-n">' + Math.round(pt.value) + "&deg;</span>" +
-    "</div>";
+    "</button>";
   }).join("");
-  return '<div class="weather-week" aria-label="7-day market sentiment history">' + items + "</div>";
+  return '<div class="weather-week" role="group" aria-label="Select a day to inspect market sentiment">' + items + "</div>";
 }
 
 function weatherHeroHtml(d) {
-  const score = Number(d.score);
+  const days = Array.isArray(d.history) ? d.history.slice(-7) : [];
+  const todayUtcStr = new Date().toISOString().slice(0, 10);
+  let activeIdx = days.length ? days.length - 1 : -1;
+  if (selectedWeatherDate && days.length) {
+    const found = days.findIndex((p) => p.date === selectedWeatherDate);
+    if (found >= 0) activeIdx = found;
+    else selectedWeatherDate = null;
+  }
+
+  const activePt = activeIdx >= 0 ? days[activeIdx] : null;
+  const prevPt = activeIdx > 0 ? days[activeIdx - 1] : null;
+  const isViewingToday = !activePt || activePt.date === todayUtcStr || activeIdx === days.length - 1;
+
+  const score = Number(activePt ? activePt.value : d.score);
   const hasScore = Number.isFinite(score);
   const key = weatherKey(score);
   const stateInfo = WEATHER_STATES[key];
+  const rawSent = activePt ? activePt.sentiment : d.sentiment;
   const labelText = hasScore
-    ? ((d.label != null && String(d.label).trim()) ? String(d.label).trim() : greedLabelFromScore(score))
+    ? ((!activePt && d.label != null && String(d.label).trim()) ? String(d.label).trim() : formatSentimentTitle(rawSent, score))
     : "No reading";
 
-  const sent = (d.sentiment || "").toLowerCase().replace(/\s+/g, "_");
+  const sent = String(rawSent || "").toLowerCase().replace(/\s+/g, "_");
   let sentimentCls = "sent-neutral";
   if (/extreme_fear/.test(sent)) sentimentCls = "sent-extreme-fear";
   else if (/fear/.test(sent)) sentimentCls = "sent-fear";
   else if (/extreme_greed/.test(sent)) sentimentCls = "sent-extreme-greed";
   else if (/greed/.test(sent)) sentimentCls = "sent-greed";
 
+  let dateBadge = "Live";
+  if (activePt && activePt.date) {
+    const dt = new Date(activePt.date + "T00:00:00Z");
+    if (!Number.isNaN(dt.getTime())) {
+      const fmtD = dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+      dateBadge = isViewingToday ? "Today · " + dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : fmtD;
+    }
+  }
+
+  let deltaHtml = "";
+  let deltaSentence = "";
+  if (hasScore && prevPt && Number.isFinite(Number(prevPt.value))) {
+    const diff = Math.round(score) - Math.round(Number(prevPt.value));
+    const prevDt = new Date(prevPt.date + "T00:00:00Z");
+    const prevDay = Number.isNaN(prevDt.getTime())
+      ? "prev day"
+      : prevDt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+    const sign = diff > 0 ? "+" : "";
+    deltaHtml = '<span class="weather-delta">' + sign + diff + "&deg; vs " + esc(prevDay) + "</span>";
+    if (!isViewingToday) {
+      deltaSentence = (diff === 0
+        ? "Unchanged from " + prevDay + " (" + Math.round(score) + "°). "
+        : (diff > 0 ? "Up +" + diff : "Down " + diff) + " pts from " + prevDay + " (" + Math.round(Number(prevPt.value)) + "° → " + Math.round(score) + "°). ");
+    }
+  }
+
   const chipHtml = hasScore
     ? '<span class="sentiment-chip ' + sentimentCls + '">' + esc(labelText) + "</span>"
     : "";
 
   return (
-    '<section class="card card-weather weather-' + key + ' span-7" aria-label="Crypto market weather">' +
+    '<section id="weather-hero-card" class="card card-weather weather-' + key + ' span-7" aria-label="Crypto market weather">' +
       '<div class="weather-sky" aria-hidden="true">' +
         '<span class="weather-sun"></span>' +
         '<span class="weather-cloud c-a"></span>' +
@@ -592,14 +640,19 @@ function weatherHeroHtml(d) {
         '<span class="weather-rain">' + rainDropsHtml(56) + "</span>" +
       "</div>" +
       '<div class="weather-body">' +
-        '<h2 class="weather-kicker">Market Weather</h2>' +
+        '<div class="weather-top">' +
+          '<h2 class="weather-kicker">Market Weather · ' + esc(dateBadge) + "</h2>" +
+          (!isViewingToday
+            ? '<button type="button" class="weather-back-btn" id="weather-reset-today">Today ↺</button>'
+            : '<span class="weather-tap-hint">Tap any day</span>') +
+        "</div>" +
         '<div class="weather-main">' +
           '<div class="weather-temp">' + (hasScore ? numID(score, 0, 0) + "&deg;" : "&ndash;") + "</div>" +
-          '<div class="weather-head">' + chipHtml + '<span class="weather-state">' + esc(stateInfo.word) + "</span></div>" +
+          '<div class="weather-head">' + chipHtml + '<span class="weather-state">' + esc(stateInfo.word) + "</span>" + deltaHtml + "</div>" +
         "</div>" +
-        '<p class="weather-copy">' + esc(hasScore ? stateInfo.copy : "Fear & Greed index is temporarily unavailable.") + "</p>" +
-        weatherHistoryStrip(d.history) +
-        '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (Fear &amp; Greed Index) · Weather mood is a CoinCast mapping.</p>' +
+        '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
+        weatherHistoryStrip(days, activeIdx, todayUtcStr) +
+        '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (Fear &amp; Greed Index) · Tap any day above to inspect daily mood.</p>' +
       "</div>" +
     "</section>"
   );
@@ -2474,6 +2527,31 @@ function bindEvents() {
   });
 
   document.addEventListener("click", (e) => {
+    const weatherDayBtn = e.target.closest("[data-weather-date]");
+    if (weatherDayBtn) {
+      const picked = weatherDayBtn.dataset.weatherDate;
+      const todayUtcStr = new Date().toISOString().slice(0, 10);
+      selectedWeatherDate = (!picked || picked === todayUtcStr || picked === selectedWeatherDate) ? null : picked;
+      const gr = epCache["greed"] && epCache["greed"].data;
+      const card = $("#weather-hero-card");
+      if (gr && card) {
+        card.outerHTML = weatherHeroHtml(gr);
+        scheduleCardDepth();
+      }
+      return;
+    }
+
+    if (e.target.closest("#weather-reset-today")) {
+      selectedWeatherDate = null;
+      const gr = epCache["greed"] && epCache["greed"].data;
+      const card = $("#weather-hero-card");
+      if (gr && card) {
+        card.outerHTML = weatherHeroHtml(gr);
+        scheduleCardDepth();
+      }
+      return;
+    }
+
     const swapToggleBtn = e.target.closest("#swap-panel-toggle");
     if (swapToggleBtn) {
       const panel = $("#inapp-swap-panel");
