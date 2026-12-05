@@ -356,25 +356,36 @@ function rowCardHtml({ cls = "tap", attr = "", title = "", avatar, titleHtml, su
   "</div>";
 }
 
+function metaLineHtml(parts, badgeHtml = "") {
+  const clean = parts.filter(Boolean).map((p) => '<span class="mpart">' + p + "</span>");
+  if (!clean.length && !badgeHtml) return "";
+  return '<div class="meta-line">' +
+    clean.join('<span class="msep">&middot;</span>') +
+    (badgeHtml ? (clean.length ? '<span class="msep">&middot;</span>' : "") + badgeHtml : "") +
+  "</div>";
+}
+
 function gemRow(g) {
   const sym = dash(g.base_symbol || g.symbol, "–");
   const nm = esc(dash(g.base_name || g.name, "–"));
   const age = g.age_hours != null ? g.age_hours : g.pool_age_hours;
   const addr = g.base_token_address || g.token_address;
   const dexName = g.dex ? esc(g.dex) : null;
-  const pills = [
-    '<span class="mpill" title="Fully Diluted Valuation">' + svgIcon("layers", "sm") + fmtUsd(g.fdv_usd) + "</span>",
-    dexName ? '<span class="mpill" title="DEX Pool">' + svgIcon("pool", "sm") + dexName + "</span>" : "",
-    age != null ? '<span class="mpill" title="Pool age: ' + numID(age, 0, 1) + ' hours">' + svgIcon("clock", "sm") + fmtAgeShort(age) + "</span>" : "",
-    g.thin_liquidity ? '<span class="mpill warn" title="Pool liquidity is thin relative to 24h volume">' + svgIcon("droplet", "sm") + "Thin liq</span>" : "",
-  ].filter(Boolean).join("");
+  const parts = [
+    g.fdv_usd != null ? '<span class="mval">' + fmtUsd(g.fdv_usd) + "</span> FDV" : "",
+    dexName ? '<span>' + dexName + "</span>" : "",
+    age != null ? '<span>' + fmtAgeShort(age) + "</span>" : "",
+  ];
+  const warnBadge = g.thin_liquidity
+    ? '<span class="mpill warn" title="Pool liquidity is thin relative to 24h volume">' + svgIcon("droplet", "sm") + "Thin liq</span>"
+    : "";
 
   return rowCardHtml({
     attr: ' data-gem-addr="' + esc(addr || "") + '"',
     title: "Inspect token details & safety",
     avatar: avatarHtml(g.image, sym),
     titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
-    subHtml: '<div class="mpills">' + pills + "</div>",
+    subHtml: metaLineHtml(parts, warnBadge),
     numHtml: '<div class="t1">' + fmtPrice(g.price_usd) + "</div>" +
       '<div class="t2">' + chip(g.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
     watchHtml: rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image),
@@ -383,18 +394,18 @@ function gemRow(g) {
 
 function nftRow(c) {
   const supply = c.items != null ? c.items : c.total_supply;
-  const pills = [
-    '<span class="mpill" title="Floor price">' + svgIcon("tag", "sm") + fmtUsd(c.floor_price_usd) + "</span>",
-    '<span class="mpill" title="24h trade volume">' + svgIcon("activity", "sm") + fmtUsd(c.volume_24h_usd) + "</span>",
-    supply != null ? '<span class="mpill" title="Total supply">' + svgIcon("grid", "sm") + fmtCompact(supply) + "</span>" : "",
-  ].filter(Boolean).join("");
+  const parts = [
+    c.floor_price_usd != null ? 'Floor <span class="mval">' + fmtUsd(c.floor_price_usd) + "</span>" : "",
+    c.volume_24h_usd != null ? 'Vol <span class="mval">' + fmtUsd(c.volume_24h_usd) + "</span>" : "",
+    supply != null ? '<span>' + fmtCompact(supply) + " items</span>" : "",
+  ];
 
   return rowCardHtml({
     attr: ' data-nft-id="' + esc(c.id || "") + '"',
     title: "Inspect collection",
     avatar: avatarHtml(c.image, dash(c.name, "?"), "nft"),
     titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + "</div>",
-    subHtml: '<div class="mpills">' + pills + "</div>",
+    subHtml: metaLineHtml(parts),
     numHtml: '<div class="t1">' + fmtUsd(c.market_cap_usd) + "</div>" +
       '<div class="t2">' + chip(c.volume_change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
     watchHtml: rowWatchBtn({
@@ -414,14 +425,15 @@ function nftRow(c) {
 function volumeRow(t, maxVol) {
   const sym = dash(t.symbol, "–");
   const w = Math.max(4, Math.round((t.volume_24h_usd / maxVol) * 100));
+  const parts = [
+    '<span class="mval">' + fmtUsd(t.volume_24h_usd) + "</span> vol",
+    t.share_pct != null ? '<span>' + numID(t.share_pct, 1, 1) + "% share</span>" : "",
+  ];
   return '<div class="row">' +
     avatarHtml(t.image, sym) +
     '<div class="meta">' +
       '<div class="t1">' + esc(dash(t.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-      '<div class="mpills">' +
-        '<span class="mpill" title="24h trading volume">' + svgIcon("activity", "sm") + fmtUsd(t.volume_24h_usd) + "</span>" +
-        (t.share_pct != null ? '<span class="mpill">' + numID(t.share_pct, 1, 1) + "% share</span>" : "") +
-      "</div>" +
+      metaLineHtml(parts) +
       '<div class="vbar"><i data-w="' + w + '"></i></div>' +
     "</div>" +
     '<div class="num"><div class="t1">' + fmtPrice(t.price_usd) + "</div>" +
@@ -602,6 +614,94 @@ function weatherHistoryStrip(days, activeIdx, todayUtcStr) {
   return '<div class="weather-week" role="group" aria-label="Select a day to inspect market sentiment">' + items + "</div>";
 }
 
+function weatherSkyArtHtml(key) {
+  const palettes = {
+    storm:    { rim: "#e2e8f0", mid: "#64748b", belly: "#1e293b", bTop: "#94a3b8", bBot: "#334155", sunOp: 0, flash: true },
+    drizzle:  { rim: "#f1f5f9", mid: "#94a3b8", belly: "#334155", bTop: "#cbd5e1", bBot: "#475569", sunOp: 0, flash: false },
+    cloudy:   { rim: "#ffffff", mid: "#e2e8f0", belly: "#94a3b8", bTop: "#f8fafc", bBot: "#cbd5e1", sunOp: 0.45, flash: false },
+    clear:    { rim: "#ffffff", mid: "#f0f9ff", belly: "#bae6fd", bTop: "#ffffff", bBot: "#e0f2fe", sunOp: 0.95, flash: false },
+    heatwave: { rim: "#ffffff", mid: "#fef9c3", belly: "#7dd3fc", bTop: "#ffffff", bBot: "#fef08a", sunOp: 1, flash: false },
+  };
+  const p = palettes[key] || palettes.cloudy;
+  const frontCloudPath = "M348 104c0-18.8 15.2-34 34-34 4.8 0 9.4 1 13.5 2.8C403.8 52.4 423.8 38 447.2 38c28.4 0 51.6 21.8 53.8 49.6 3.1-.7 6.3-1.1 9.6-1.1 19.6 0 35.4 15.8 35.4 35.3 0 19.5-15.8 35.2-35.4 35.2H378c-16.6 0-30-13.4-30-30 0-9.1 4-17.2 10.3-22.7-.2-.3-.3-.6-.3-.3Z";
+  return (
+    '<svg class="sky-art" viewBox="0 0 560 280" preserveAspectRatio="xMaxYMin slice" aria-hidden="true">' +
+      '<defs>' +
+        '<radialGradient id="sky-sun-glow" cx="50%" cy="50%" r="50%">' +
+          '<stop offset="0%" stop-color="#fffbeb" stop-opacity="1"/>' +
+          '<stop offset="32%" stop-color="#fde047" stop-opacity="0.92"/>' +
+          '<stop offset="68%" stop-color="#fbbf24" stop-opacity="0.28"/>' +
+          '<stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/>' +
+        '</radialGradient>' +
+        '<radialGradient id="sky-lightning" cx="50%" cy="50%" r="50%">' +
+          '<stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.72"/>' +
+          '<stop offset="45%" stop-color="#7dd3fc" stop-opacity="0.22"/>' +
+          '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>' +
+        '</radialGradient>' +
+        '<linearGradient id="cloud-3d-front" x1="0%" y1="0%" x2="0%" y2="100%">' +
+          '<stop offset="0%" stop-color="' + p.rim + '"/>' +
+          '<stop offset="54%" stop-color="' + p.mid + '"/>' +
+          '<stop offset="100%" stop-color="' + p.belly + '"/>' +
+        '</linearGradient>' +
+        '<linearGradient id="cloud-3d-back" x1="0%" y1="0%" x2="0%" y2="100%">' +
+          '<stop offset="0%" stop-color="' + p.bTop + '" stop-opacity="0.72"/>' +
+          '<stop offset="100%" stop-color="' + p.bBot + '" stop-opacity="0.38"/>' +
+        '</linearGradient>' +
+        '<clipPath id="cloud-clip-front"><path d="' + frontCloudPath + '"/></clipPath>' +
+        '<filter id="cloud-soft-glow" x="-30%" y="-30%" width="160%" height="160%">' +
+          '<feGaussianBlur stdDeviation="11"/>' +
+        '</filter>' +
+        '<filter id="cloud-vol-shadow" x="-18%" y="-18%" width="136%" height="145%">' +
+          '<feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#020617" flood-opacity="0.22"/>' +
+        '</filter>' +
+      '</defs>' +
+      '<g class="sky-isobars" fill="none" stroke="currentColor">' +
+        '<circle cx="468" cy="68" r="88" stroke-opacity="0.08" stroke-width="1"/>' +
+        '<circle cx="468" cy="68" r="142" stroke-opacity="0.06" stroke-width="1" stroke-dasharray="3 5"/>' +
+        '<circle cx="468" cy="68" r="204" stroke-opacity="0.045" stroke-width="1"/>' +
+      '</g>' +
+      (p.sunOp > 0
+        ? '<g style="opacity:' + p.sunOp + '">' +
+            '<circle cx="468" cy="68" r="76" fill="url(#sky-sun-glow)"/>' +
+            '<circle cx="468" cy="68" r="26" fill="#fef9c3"/>' +
+          '</g>'
+        : "") +
+      (p.flash
+        ? '<ellipse class="sky-flash" cx="436" cy="82" rx="95" ry="56" fill="url(#sky-lightning)"/>'
+        : "") +
+      '<g class="sky-cloud-back">' +
+        '<path d="M252 114c0-14 11.5-25.5 25.6-25.5 3 0 5.8.5 8.5 1.5 5.4-13.2 18.4-22.5 33.6-22.5 18.8 0 34.3 14.3 36.1 32.6 2-.5 4.2-.8 6.4-.8 13.2 0 23.8 10.6 23.8 23.7 0 13.1-10.6 23.7-23.8 23.7H274c-12.2 0-22-9.8-22-22.7Z" fill="url(#cloud-3d-back)"/>' +
+      '</g>' +
+      '<g class="sky-cloud-front" filter="url(#cloud-vol-shadow)">' +
+        '<path d="' + frontCloudPath + '" fill="url(#cloud-3d-front)"/>' +
+        '<g clip-path="url(#cloud-clip-front)" filter="url(#cloud-soft-glow)">' +
+          '<ellipse cx="442" cy="62" rx="44" ry="26" fill="#ffffff" fill-opacity="0.62"/>' +
+          '<ellipse cx="384" cy="84" rx="28" ry="18" fill="#ffffff" fill-opacity="0.48"/>' +
+          '<ellipse cx="508" cy="102" rx="26" ry="16" fill="#ffffff" fill-opacity="0.42"/>' +
+          '<ellipse cx="446" cy="152" rx="85" ry="20" fill="#020617" fill-opacity="0.24"/>' +
+        '</g>' +
+        '<path d="M359 94c5.4-13.8 18.8-23.5 34.5-23.5 4.2 0 8.2.7 11.9 2.1 7.8-18.8 26.4-32 48.1-32 25.4 0 46.6 18.2 50.8 42.3" fill="none" stroke="#ffffff" stroke-opacity="0.48" stroke-width="1.3" stroke-linecap="round"/>' +
+      '</g>' +
+    "</svg>"
+  );
+}
+
+function weatherBarometerHtml(score) {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(score) ? score : 50));
+  return (
+    '<div class="barometer" aria-hidden="true">' +
+      '<div class="baro-track">' +
+        '<i class="baro-thumb" style="left:' + clamped.toFixed(1) + '%"></i>' +
+      "</div>" +
+      '<div class="baro-scale">' +
+        '<span>0 Extreme Fear</span>' +
+        '<span>50 Neutral</span>' +
+        '<span>100 Extreme Greed</span>' +
+      "</div>" +
+    "</div>"
+  );
+}
+
 function weatherHeroHtml(d) {
   const days = Array.isArray(d.history) ? d.history.slice(-7) : [];
   const todayUtcStr = new Date().toISOString().slice(0, 10);
@@ -665,10 +765,8 @@ function weatherHeroHtml(d) {
   return (
     '<section id="weather-hero-card" class="card card-weather weather-' + key + ' span-7" aria-label="Crypto market weather">' +
       '<div class="weather-sky" aria-hidden="true">' +
-        '<span class="weather-sun"></span>' +
-        '<span class="weather-cloud c-a"></span>' +
-        '<span class="weather-cloud c-b"></span>' +
-        '<span class="weather-rain">' + rainDropsHtml(56) + "</span>" +
+        weatherSkyArtHtml(key) +
+        '<span class="weather-rain">' + rainDropsHtml(44) + "</span>" +
       "</div>" +
       '<div class="weather-body">' +
         '<div class="weather-top">' +
@@ -682,6 +780,7 @@ function weatherHeroHtml(d) {
           '<div class="weather-head">' + chipHtml + '<span class="weather-state">' + esc(stateInfo.word) + "</span>" + deltaHtml + "</div>" +
         "</div>" +
         '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
+        (hasScore ? weatherBarometerHtml(score) : "") +
         weatherHistoryStrip(days, activeIdx, todayUtcStr) +
         '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed).</p>' +
       "</div>" +
@@ -811,17 +910,17 @@ function watchlistRowsHtml(items, liveByKey = {}) {
       const nm = esc(dash(live.name || item.name, "–"));
       const img = live.image || live.logo || item.logo;
       const supply = live.items != null ? live.items : live.total_supply;
-      const pills = [
-        live.floor_price_usd != null ? '<span class="mpill" title="Floor price">' + svgIcon("tag", "sm") + fmtUsd(live.floor_price_usd) + "</span>" : "",
-        live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
-        supply != null ? '<span class="mpill" title="Total supply">' + svgIcon("grid", "sm") + fmtCompact(supply) + "</span>" : "",
-      ].filter(Boolean).join("");
+      const parts = [
+        live.floor_price_usd != null ? 'Floor <span class="mval">' + fmtUsd(live.floor_price_usd) + "</span>" : "",
+        live.volume_24h_usd != null ? 'Vol <span class="mval">' + fmtUsd(live.volume_24h_usd) + "</span>" : "",
+        supply != null ? '<span>' + fmtCompact(supply) + " items</span>" : "",
+      ];
       return rowCardHtml({
         attr: ' data-nft-id="' + esc(item.id) + '"',
         title: "Inspect collection",
         avatar: avatarHtml(img, dash(live.name || item.name, "?"), "nft"),
         titleHtml: '<div class="t1">' + nm + "</div>",
-        subHtml: '<div class="mpills">' + (pills || '<span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT</span>") + "</div>",
+        subHtml: metaLineHtml(parts.some(Boolean) ? parts : ["<span>Solana NFT</span>"]),
         numHtml: '<div class="t1">' + (live.market_cap_usd != null ? fmtUsd(live.market_cap_usd) : (live.floor_price_usd != null ? fmtUsd(live.floor_price_usd) : "View")) + "</div>" +
           '<div class="t2">' + (live.volume_change_24h_pct != null ? chip(live.volume_change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
         watchHtml: rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }),
@@ -830,17 +929,17 @@ function watchlistRowsHtml(items, liveByKey = {}) {
     const sym = dash(live.symbol || item.symbol, "–");
     const nm = esc(dash(live.name || item.name, "–"));
     const img = live.image || item.logo;
-    const pills = [
-      live.fdv_usd != null ? '<span class="mpill" title="FDV">' + svgIcon("layers", "sm") + fmtUsd(live.fdv_usd) + "</span>" : "",
-      live.reserve_in_usd != null ? '<span class="mpill" title="Liquidity">' + svgIcon("droplet", "sm") + fmtUsd(live.reserve_in_usd) + "</span>" : "",
-      live.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(live.volume_24h_usd) + "</span>" : "",
-    ].filter(Boolean).join("");
+    const parts = [
+      live.fdv_usd != null ? '<span class="mval">' + fmtUsd(live.fdv_usd) + "</span> FDV" : "",
+      live.reserve_in_usd != null ? '<span class="mval">' + fmtUsd(live.reserve_in_usd) + "</span> liq" : "",
+      live.volume_24h_usd != null ? '<span class="mval">' + fmtUsd(live.volume_24h_usd) + "</span> vol" : "",
+    ];
     return rowCardHtml({
       attr: ' data-gem-addr="' + esc(item.address) + '"',
       title: "Inspect token details & safety",
       avatar: avatarHtml(img, sym),
       titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
-      subHtml: '<div class="mpills">' + (pills || '<span class="mpill mono">' + shortAddr(item.address) + "</span>") + "</div>",
+      subHtml: metaLineHtml(parts.some(Boolean) ? parts : ['<span class="mono">' + shortAddr(item.address) + "</span>"]),
       numHtml: '<div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
         '<div class="t2">' + (live.change_24h_pct != null ? chip(live.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
       watchHtml: rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img),
@@ -979,22 +1078,23 @@ function watchToolsHtml(items, liveByKey = {}) {
 
 function safetyScannerCardHtml() {
   const presets = TOKEN_PRESETS.map((p) =>
-    '<button type="button" class="preset-btn" data-gem-addr="' + esc(p.address) + '">' +
-    svgIcon("shieldCheck", "sm") + esc(p.label) + "</button>",
+    '<button type="button" class="qchip" data-gem-addr="' + esc(p.address) + '">' +
+    esc(p.label) + " &nearr;</button>",
   ).join("");
   const watched = getWatchlist();
   return (
     '<section class="card card-coingecko span-12">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml() + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Instant Mint Check</span></div>" +
-      '<p class="desc">Paste any Solana token contract address before buying to scan mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
+      '<div class="card-head"><h2>' + cgMarkHtml() + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
+      '<p class="desc">Paste any Solana token contract address to check mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
       '<form id="token-scan-form" autocomplete="off">' +
-        '<div class="field">' +
-          '<input type="text" id="token-scan-input" class="wallet" placeholder="Paste Solana token CA (mint address)…" spellcheck="false" autocomplete="off">' +
-          '<button type="submit" class="btn">' + svgIcon("search", "sm") + "Scan Token</button>" +
+        '<div class="cmdbar">' +
+          '<span class="cmdbar-ico" aria-hidden="true">' + svgIcon("search", "md") + "</span>" +
+          '<input type="text" id="token-scan-input" class="cmdbar-input" placeholder="Paste token mint (CA)…" spellcheck="false" autocomplete="off">' +
+          '<button type="submit" class="btn cmdbar-btn">Scan</button>' +
         "</div>" +
       "</form>" +
-      '<div class="preset-row"><span class="preset-label">Quick check:</span>' + presets + "</div>" +
+      '<div class="preset-row"><span class="preset-label">Try:</span>' + presets + "</div>" +
       '<div class="watch-head"><span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + watched.length + ")</span>" + watchToolsHtml(watched) + "</div>" +
       '<div id="watchlist-box">' + watchlistRowsHtml(watched) + "</div>" +
     "</section>"
@@ -1067,8 +1167,8 @@ async function loadHome() {
 
   const solMarket = t && t.market;
   const quickPresets = WALLET_PRESETS.map((p) =>
-    '<button type="button" class="preset-btn" data-open-wallet="' + esc(p.address) + '">' +
-    svgIcon("wallet", "sm") + esc(p.label) + "</button>",
+    '<button type="button" class="qchip" data-open-wallet="' + esc(p.address) + '">' +
+    esc(p.label) + " &nearr;</button>",
   ).join("");
 
   $("#home-root").innerHTML =
@@ -1219,18 +1319,18 @@ function saveRecentWallet(addr) {
 function portfolioFormHtml() {
   const recent = getRecentWallets().filter((a) => !WALLET_PRESETS.some((p) => p.address === a));
   const connectedChip = connectedWallet && connectedWallet.address
-    ? '<button type="button" class="preset-btn" style="border-color:rgba(22,163,74,0.38);color:var(--green-deep);font-weight:800" data-preset-wallet="' + esc(connectedWallet.address) + '">' +
+    ? '<button type="button" class="qchip is-live" data-preset-wallet="' + esc(connectedWallet.address) + '">' +
       svgIcon("wallet", "sm") + esc(connectedWallet.name) + " (" + shortAddr(connectedWallet.address) + ")</button>"
     : "";
   const presetBtns = [
     connectedChip,
     ...WALLET_PRESETS.map((p) =>
-      '<button type="button" class="preset-btn" data-preset-wallet="' + esc(p.address) + '">' +
-      svgIcon("sparkles", "sm") + esc(p.label) + " (" + shortAddr(p.address) + ")</button>",
+      '<button type="button" class="qchip" data-preset-wallet="' + esc(p.address) + '">' +
+      esc(p.label) + " (" + shortAddr(p.address) + ") &nearr;</button>",
     ),
     ...recent.filter((a) => !connectedWallet || a !== connectedWallet.address).map((addr) =>
-      '<button type="button" class="preset-btn" data-preset-wallet="' + esc(addr) + '">' +
-      svgIcon("clock", "sm") + shortAddr(addr) + "</button>",
+      '<button type="button" class="qchip" data-preset-wallet="' + esc(addr) + '">' +
+      shortAddr(addr) + " &nearr;</button>",
     ),
   ].filter(Boolean).join("");
 
@@ -1239,13 +1339,14 @@ function portfolioFormHtml() {
       '<div class="card-head"><h2>Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
       '<p class="desc">Connect Phantom, Solflare, Backpack, or OKX — or paste any Solana wallet address to inspect balances, PnL, tokenized stocks (RWA), and on-chain red flags.</p>' +
       '<form id="wallet-form" autocomplete="off">' +
-        '<div class="field">' +
-          '<input type="text" id="wallet-input" class="wallet" placeholder="Paste Solana wallet address (32–44 base58 chars)…" spellcheck="false" autocomplete="off">' +
-          '<button type="submit" class="btn">' + svgIcon("search", "sm") + "Inspect Wallet</button>" +
-          '<button type="button" id="connect-wallet-btn" class="btn ghost">' + svgIcon("wallet", "sm") + (connectedWallet ? esc(connectedWallet.name) : "Connect Wallet") + "</button>" +
+        '<div class="cmdbar">' +
+          '<span class="cmdbar-ico" aria-hidden="true">' + svgIcon("radar", "md") + "</span>" +
+          '<input type="text" id="wallet-input" class="cmdbar-input" placeholder="Paste Solana wallet address…" spellcheck="false" autocomplete="off">' +
+          '<button type="submit" class="btn cmdbar-btn">Inspect</button>' +
+          '<button type="button" id="connect-wallet-btn" class="btn ghost cmdbar-btn">' + svgIcon("wallet", "sm") + (connectedWallet ? esc(connectedWallet.name) : "Connect") + "</button>" +
         "</div>" +
       "</form>" +
-      '<div class="preset-row"><span class="preset-label">Quick pick:</span>' + presetBtns + "</div>" +
+      '<div class="preset-row"><span class="preset-label">Try:</span>' + presetBtns + "</div>" +
     "</section>"
   );
 }
@@ -1499,10 +1600,13 @@ function sigItem(s) {
     ? '<span class="tag' + dir.cls + '">' + svgIcon(dir.icon, "sm") + esc(s.tagText) + "</span>"
     : SIG_TAG[s.type] ? SIG_TAG[s.type][0] : '<span class="tag">' + esc(dash(s.type, "signal")) + "</span>";
   const sym = dash(s.symbol || s.asset, "–");
-  const statPills = [
-    s.volume_24h_usd != null ? '<span class="mpill" title="24h volume">' + svgIcon("activity", "sm") + fmtUsd(s.volume_24h_usd) + "</span>" : "",
+  const statLine = metaLineHtml(
+    [
+      s.volume_24h_usd != null ? '<span class="mval">' + fmtUsd(s.volume_24h_usd) + "</span> 24h vol" : "",
+      s.age_hours != null ? '<span>' + fmtAgeShort(s.age_hours) + " pool</span>" : "",
+    ],
     s.change_24h_pct != null ? chip(s.change_24h_pct) : "",
-  ].filter(Boolean).join("");
+  );
 
   const tapCls = s.token_address ? " tap" : "";
   const tapAttr = s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '" title="Inspect token details & safety"' : "";
@@ -1513,11 +1617,10 @@ function sigItem(s) {
       '<div class="sig-body">' +
         '<div class="sig-top">' + tag +
           '<span class="asset">' + esc(dash(s.asset, "–")) + "</span>" +
-          (s.age_hours != null ? '<span class="mpill">' + svgIcon("clock", "sm") + fmtAgeShort(s.age_hours) + "</span>" : "") +
           (hasStrength ? '<span class="strength">' + dots + " " + esc(s.strength) + "</span>" : "") +
         "</div>" +
         (s.summary ? "<p>" + esc(s.summary) + "</p>" : "") +
-        (statPills ? '<div class="mpills" style="margin-top:6px">' + statPills + "</div>" : "") +
+        (statLine ? '<div style="margin-top:6px">' + statLine + "</div>" : "") +
       "</div>" +
       rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image) +
     "</div>"
@@ -2823,78 +2926,16 @@ function getLayoutTopInApp(el, app) {
 }
 
 function updateCardDepth() {
+  // Keep data cards calm, crisp 2D surfaces so Market Weather remains the sole atmospheric hero.
   const app = $("#app");
   if (!app) return;
-  const cards = $$(".view.active .card:not(.is-loading)", app);
-  if (!cards.length) return;
-
-  if (reducedMotionQuery && reducedMotionQuery.matches) {
-    for (const c of cards) {
-      c.style.transform = "";
-      c.style.opacity = "";
-      c.style.filter = "";
-      c.style.zIndex = "";
-      c.classList.remove("is-receding");
-    }
-    return;
+  const cards = $$(".view.active .card", app);
+  for (const c of cards) {
+    if (c.style.transform) c.style.transform = "";
+    if (c.style.opacity) c.style.opacity = "";
+    if (c.style.filter) c.style.filter = "";
+    c.classList.remove("is-receding");
   }
-
-  const topbar = $(".topbar");
-  const headerH = topbar ? topbar.offsetHeight : 58;
-  const scrollY = app.scrollTop;
-  const viewH = app.clientHeight;
-
-  const metrics = cards.map((card) => ({
-    card,
-    top: getLayoutTopInApp(card, app),
-    h: card.offsetHeight,
-  }));
-
-  metrics.forEach(({ card, top, h }, idx) => {
-    const relTop = top - scrollY - headerH;
-    const relBottom = relTop + h;
-
-    // Recede backward into Z-depth as the card scrolls behind incoming cards.
-    let exit = 0;
-    if (h <= 420) {
-      if (relTop < 0) {
-        const exitRange = Math.max(190, h * 0.92);
-        exit = Math.min(1, Math.max(0, -relTop / exitRange));
-      }
-    } else if (relBottom < 300) {
-      // Keep tall list cards crisp while reading rows; tilt back only at the tail.
-      exit = Math.min(1, Math.max(0, 1 - relBottom / 300));
-    }
-
-    // Subtle forward pitch when entering from the bottom edge.
-    const distPastBottom = (top - scrollY) - viewH;
-    let enter = 0;
-    if (distPastBottom > -110 && distPastBottom < 160) {
-      enter = Math.min(1, Math.max(0, (distPastBottom + 110) / 220));
-    }
-
-    card.style.zIndex = String(idx + 1);
-
-    if (exit < 0.004 && enter < 0.004) {
-      card.style.transform = "";
-      card.style.opacity = "";
-      card.style.filter = "";
-      card.classList.remove("is-receding");
-      return;
-    }
-
-    const scale = 1 - exit * 0.13 - enter * 0.04;
-    const rotX = exit * 12 - enter * 5;
-    const ty = exit * Math.min(110, h * 0.36);
-    const opacity = 1 - exit * 0.48 - enter * 0.20;
-    const bright = 1 - exit * 0.09;
-
-    card.style.transform =
-      "perspective(950px) translate3d(0," + ty.toFixed(1) + "px,0) rotateX(" + rotX.toFixed(2) + "deg) scale(" + scale.toFixed(4) + ")";
-    card.style.opacity = opacity.toFixed(3);
-    card.style.filter = exit > 0.02 ? "brightness(" + bright.toFixed(3) + ")" : "";
-    card.classList.toggle("is-receding", exit > 0.35);
-  });
 }
 
 let depthRaf = 0;
