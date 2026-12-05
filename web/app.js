@@ -369,8 +369,8 @@ const STABLE_SYMS = new Set(["USDT", "USDC", "USDS", "USD1", "DAI", "FDUSD", "PY
 
 function numInlineHtml(primaryStr, pctVal) {
   return '<div class="num-inline">' +
-    (primaryStr ? '<span class="num-price">' + primaryStr + "</span>" : "") +
     (pctVal !== undefined && pctVal !== null ? chip(pctVal) : "") +
+    (primaryStr ? '<span class="num-price">' + primaryStr + "</span>" : "") +
   "</div>";
 }
 
