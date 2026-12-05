@@ -66,8 +66,10 @@ const SVG_PATHS = {
   alertTriangle: '<path d="m10.3 3.9-7.8 13.5A2 2 0 0 0 4.2 20h15.6a2 2 0 0 0 1.7-2.6L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><circle cx="12" cy="16.2" r=".8" fill="currentColor" stroke="none"/>',
   sparkles: '<path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.1-15.1 1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2m-15.1 7.1 1.4-1.4m11.4-11.4 1.4-1.4"/>',
+  cloudSun: '<path d="M12 2v2m-6.4.6 1.4 1.4M2 11h2m14.4-6.4L17 6"/><path d="M8 12a4 4 0 0 1 6.7-2.9"/><path d="M7.5 19h9.4a3.3 3.3 0 0 0 .4-6.5 4.5 4.5 0 0 0-8.7-1A3.4 3.4 0 0 0 7.5 19Z"/>',
   cloud: '<path d="M6.5 18h10.4a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.7-1.2A3.8 3.8 0 0 0 6.5 18Z"/>',
   cloudRain: '<path d="M6.5 15h10.4a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.7-1.2A3.8 3.8 0 0 0 6.5 15Z"/><path d="m8 18-1 3m5-3-1 3m5-3-1 3"/>',
+  cloudLightning: '<path d="M6.5 15h10.4a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.7-1.2A3.8 3.8 0 0 0 6.5 15Z"/><path d="m13 14-2.5 4h3l-1.5 3.5"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   bookmark: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z"/>',
   bookmarkFill: '<path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.8L6 21V4Z" fill="currentColor"/>',
@@ -266,13 +268,15 @@ function viewErrorHtml(message) {
   return '<div class="card span-12">' + emptyStateHtml("alertTriangle", "warn", message) + "</div>";
 }
 
+// Official CoinGecko Fear & Greed Index thresholds:
+// 0–30 Extreme Fear | 31–45 Fear | 46–55 Neutral | 56–70 Greed | 71–100 Extreme Greed
 function greedLabelFromScore(score) {
   const s = Number(score);
   if (Number.isNaN(s)) return "–";
-  if (s < 20) return "Extreme Fear";
-  if (s < 40) return "Fear";
-  if (s < 60) return "Neutral";
-  if (s < 80) return "Greed";
+  if (s <= 30) return "Extreme Fear";
+  if (s <= 45) return "Fear";
+  if (s <= 55) return "Neutral";
+  if (s <= 70) return "Greed";
   return "Extreme Greed";
 }
 
@@ -491,25 +495,52 @@ const SIG_TAG = {
 };
 
 const WEATHER_STATES = {
+  heatwave: {
+    word: "Blazing sun",
+    icon: "sun",
+    range: "71–100",
+    copy: "Euphoria is running hot across the market. Momentum is strong, but watch for overheated pullbacks.",
+  },
   clear: {
     word: "Clear skies",
-    copy: "Risk appetite is elevated right now. Conditions can flip fast — stick to your risk plan.",
+    icon: "cloudSun",
+    range: "56–70",
+    copy: "Risk appetite is healthy and buyers are active. Conditions can flip fast — stick to your risk plan.",
   },
   cloudy: {
     word: "Partly cloudy",
+    icon: "cloud",
+    range: "46–55",
     copy: "Sentiment sits in neutral territory — market participants are waiting for clearer direction.",
+  },
+  drizzle: {
+    word: "Light rain",
+    icon: "cloudRain",
+    range: "31–45",
+    copy: "Caution is weighing on the market. Traders are selective — verify pool liquidity before entering.",
   },
   storm: {
     word: "Stormy weather",
-    copy: "Fear is dominating the tape. Expect sharp swings and check token safety before acting.",
+    icon: "cloudLightning",
+    range: "0–30",
+    copy: "Extreme fear is dominating the tape. Expect sharp swings and check token safety before acting.",
   },
 };
 
-function weatherKey(score) {
+function weatherKey(score, sentiment = "") {
+  const norm = String(sentiment || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (norm === "extreme_greed") return "heatwave";
+  if (norm === "greed") return "clear";
+  if (norm === "neutral") return "cloudy";
+  if (norm === "fear") return "drizzle";
+  if (norm === "extreme_fear") return "storm";
+
   const s = Number(score);
   if (!Number.isFinite(s)) return "cloudy";
-  if (s >= 60) return "clear";
-  if (s >= 40) return "cloudy";
+  if (s >= 71) return "heatwave";
+  if (s >= 56) return "clear";
+  if (s >= 46) return "cloudy";
+  if (s >= 31) return "drizzle";
   return "storm";
 }
 
@@ -559,8 +590,8 @@ function weatherHistoryStrip(days, activeIdx, todayUtcStr) {
       ? pt.date
       : dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
     const sentLabel = formatSentimentTitle(pt.sentiment, pt.value);
-    const k = weatherKey(pt.value);
-    const ico = k === "clear" ? "sun" : k === "cloudy" ? "cloud" : "cloudRain";
+    const k = weatherKey(pt.value, pt.sentiment);
+    const ico = (WEATHER_STATES[k] && WEATHER_STATES[k].icon) || "cloud";
     const cls = "w-day" + (isSelected ? " is-selected" : "") + (isToday ? " is-today" : "");
     return '<button type="button" class="' + cls + '" data-weather-date="' + esc(pt.date) + '" aria-pressed="' + (isSelected ? "true" : "false") + '" title="' + esc("Click to view " + fullDate + ": " + Math.round(pt.value) + "° (" + sentLabel + ")") + '">' +
       '<span class="w-day-lbl">' + esc(dayName) + "</span>" +
@@ -587,9 +618,9 @@ function weatherHeroHtml(d) {
 
   const score = Number(activePt ? activePt.value : d.score);
   const hasScore = Number.isFinite(score);
-  const key = weatherKey(score);
-  const stateInfo = WEATHER_STATES[key];
   const rawSent = activePt ? activePt.sentiment : d.sentiment;
+  const key = weatherKey(score, rawSent);
+  const stateInfo = WEATHER_STATES[key];
   const labelText = hasScore
     ? ((!activePt && d.label != null && String(d.label).trim()) ? String(d.label).trim() : formatSentimentTitle(rawSent, score))
     : "No reading";
@@ -652,7 +683,7 @@ function weatherHeroHtml(d) {
         "</div>" +
         '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
         weatherHistoryStrip(days, activeIdx, todayUtcStr) +
-        '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (Fear &amp; Greed Index) · Tap any day above to inspect daily mood.</p>' +
+        '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed).</p>' +
       "</div>" +
     "</section>"
   );
