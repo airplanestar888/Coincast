@@ -2016,7 +2016,7 @@ const SOLANA_WALLETS = [
     bg: "linear-gradient(135deg,#E33E3F,#FB7185)",
     svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="5" y="7" width="14" height="13" rx="4"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/><path d="M9 13h6"/></svg>',
     getProvider: () => window.backpack?.solana || window.xnft?.solana || (window.solana?.isBackpack ? window.solana : null),
-    mobileUrl: () => "https://backpack.app/downloads",
+    mobileUrl: () => "https://backpack.app/ul/v1/browse/" + encodeURIComponent(location.href) + "?ref=" + encodeURIComponent(location.origin),
     installUrl: "https://backpack.app/downloads",
   },
   {
@@ -2203,11 +2203,11 @@ function renderWalletModalBody(mode = "auto") {
   const entries = getWalletEntries();
   const rows = entries.map((w) => {
     const detected = Boolean(w.provider);
-    const badgeCls = detected ? "detected" : (mobile ? "app" : "");
-    const badgeTxt = detected ? "Detected" : (mobile ? "Open App" : "Install ↗");
+    const badgeCls = detected ? "is-detected" : (mobile ? "is-deeplink" : "");
+    const badgeTxt = detected ? "Detected" : (mobile ? "Open App ↗" : "Install ↗");
     const desc = detected
       ? "Ready to connect in browser"
-      : (mobile ? "Open CoinCast inside " + w.name + " app" : "Browser extension & mobile wallet");
+      : (mobile ? "Open in " + w.name + " app" : "Browser extension & mobile wallet");
     return (
       '<button type="button" class="wopt" data-connect-wallet-id="' + esc(w.id) + '">' +
         '<span class="wopt-ico" style="background:' + w.bg + '">' + w.svg + "</span>" +
@@ -2215,7 +2215,7 @@ function renderWalletModalBody(mode = "auto") {
           '<div class="wopt-name">' + esc(w.name) + "</div>" +
           '<div class="wopt-desc">' + esc(desc) + "</div>" +
         "</span>" +
-        '<span class="wopt-badge ' + badgeCls + '">' + badgeTxt + "</span>" +
+        '<span class="wopt-badge' + (badgeCls ? " " + badgeCls : "") + '">' + badgeTxt + "</span>" +
       "</button>"
     );
   }).join("");
