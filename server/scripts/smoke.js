@@ -132,8 +132,12 @@ async function hit(label, path, check, expectedStatus = 200) {
     // menambal dengan nilai hari ini. Jadi 1..7 item semuanya sah.
     if (b.history.length < 1) return 'history is empty';
     if (b.history.length > 7) return `history has ${b.history.length} items, expected 1..7`;
-    for (const point of b.history) {
+    for (let i = 0; i < b.history.length; i++) {
+      const point = b.history[i];
       if (!/^\d{4}-\d{2}-\d{2}$/.test(point.date ?? '')) return `history date is not YYYY-MM-DD: ${point.date}`;
+      if (i > 0 && point.date <= b.history[i - 1].date) {
+        return `history dates not strictly chronological: ${b.history[i - 1].date} -> ${point.date}`;
+      }
       if (!Number.isFinite(point.value) || point.value < 0 || point.value > 100) {
         return `history value out of range on ${point.date}: ${point.value}`;
       }
@@ -141,6 +145,9 @@ async function hit(label, path, check, expectedStatus = 200) {
         return `history sentiment is empty on ${point.date}`;
       }
     }
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const lastDate = b.history[b.history.length - 1]?.date;
+    if (lastDate !== todayUtc) return `expected latest history date ${todayUtc}, got ${lastDate}`;
     b.sample = { ...b };
     return null;
   }));
@@ -189,6 +196,17 @@ async function hit(label, path, check, expectedStatus = 200) {
     if (b?.type !== 'action' || !b?.title || !b?.description) return `invalid ActionGetResponse: ${clip(b, 120)}`;
     if (!Array.isArray(b?.links?.actions) || !b.links.actions.length) return 'links.actions missing on BONK blink';
     b.sample = { title: b.title, label: b.label, actions: b.links.actions.length };
+    return null;
+  }));
+
+  results.push(await hit('token 7d chart (BONK)', '/api/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263/chart', (b) => {
+    if (!Array.isArray(b?.candles) || b.candles.length < 2) return 'candles array too short';
+    for (let i = 0; i < b.candles.length; i++) {
+      const ts = b.candles[i][0];
+      if (!Number.isFinite(ts) || ts < 1e12) return `expected ms timestamp at index ${i}, got ${ts}`;
+      if (i > 0 && ts < b.candles[i - 1][0]) return `candles not sorted oldest->newest at index ${i}`;
+    }
+    b.sample = { count: b.candles.length, first_ts: b.candles[0][0], last_ts: b.candles[b.candles.length - 1][0] };
     return null;
   }));
 

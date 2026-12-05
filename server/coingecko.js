@@ -609,16 +609,17 @@ async function getGreed() {
   const globalValid = globalScore !== null && globalScore >= 0 && globalScore <= 100 && Boolean(globalSentiment);
 
   const rows = Array.isArray(chart?.fear_and_greed) ? chart.fear_and_greed : [];
-  const history = rows
-    .map(greedHistoryPoint)
-    .filter((point) => point && point.date && point.value !== null && point.sentiment)
-    // Oldest first so the chart reads left to right; keep the latest 7 days.
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-GREED_HISTORY_ITEMS);
+  const byDate = new Map();
+  for (const point of rows.map(greedHistoryPoint)) {
+    if (point && point.date && point.value !== null && point.sentiment) {
+      byDate.set(point.date, point);
+    }
+  }
+  const sortedHistory = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
   // Score/label come from /global; when that call failed the newest chart row
   // still carries the same two numbers, so the card can stay filled.
-  const newest = history.length ? history[history.length - 1] : null;
+  const newest = sortedHistory.length ? sortedHistory[sortedHistory.length - 1] : null;
   const score = globalValid ? globalScore : newest?.value ?? null;
   const sentiment = globalValid ? globalSentiment : newest?.sentiment ?? null;
 
@@ -626,15 +627,17 @@ async function getGreed() {
     throw new UpstreamError('CoinGecko Fear and Greed Index is unavailable', 502);
   }
 
-  // A short chart (typically 6 rows after the UTC rollover) still reads as a
-  // trend if today's own value closes it. Never duplicate a day that is already
-  // the last point.
-  if (history.length < GREED_HISTORY_ITEMS) {
+  // CoinGecko's /fear_and_greed_chart?days=7 returns the 7 completed UTC days
+  // (ending yesterday), while /global carries today's live score. Always upsert
+  // today's UTC date BEFORE slicing to the latest 7 days so every weekday lines up.
+  if (globalValid) {
     const today = todayUtc();
-    if (!history.length || history[history.length - 1].date !== today) {
-      history.push({ date: today, value: Math.round(score), sentiment });
-    }
+    const todayEntry = { date: today, value: Math.round(score), sentiment };
+    const existingIdx = sortedHistory.findIndex((p) => p.date === today);
+    if (existingIdx >= 0) sortedHistory[existingIdx] = todayEntry;
+    else sortedHistory.push(todayEntry);
   }
+  const history = sortedHistory.slice(-GREED_HISTORY_ITEMS);
 
   return {
     score: Math.round(score),
@@ -1013,10 +1016,17 @@ async function getTokenChart(address) {
   const list = Array.isArray(payload?.data?.attributes?.ohlcv_list)
     ? payload.data.attributes.ohlcv_list
     : [];
-  // Each candle arrives as [timestamp, open, high, low, close, volume].
+  // CoinGecko /ohlcv/hour returns candles newest-first with Unix-second timestamps.
+  // Normalize to Unix milliseconds and sort ascending (oldest -> newest) so the
+  // 7-day chart reads chronologically left-to-right and 7d % change is accurate.
   const candles = list
-    .map((c) => [num(c[0]), num(c[1]), num(c[2]), num(c[3]), num(c[4])])
-    .filter((c) => c.every((v) => v !== null));
+    .map((c) => {
+      const t = num(c[0]);
+      const ms = t === null ? null : (t < 1e12 ? t * 1000 : t);
+      return [ms, num(c[1]), num(c[2]), num(c[3]), num(c[4])];
+    })
+    .filter((c) => c.every((v) => v !== null))
+    .sort((a, b) => a[0] - b[0]);
   return {
     address,
     network: 'solana',
@@ -1262,10 +1272,24 @@ function buildSignal({ change24h, ohlcChangePct, volume24h, reserve }) {
   };
 }
 
+function sortOhlcAsc(rows) {
+  if (!Array.isArray(rows)) return [];
+  return [...rows]
+    .map((c) => {
+      if (!Array.isArray(c)) return null;
+      const t = num(c[0]);
+      const ms = t === null ? null : (t < 1e12 ? t * 1000 : t);
+      return [ms, num(c[1]), num(c[2]), num(c[3]), num(c[4])];
+    })
+    .filter((c) => c && c.every((v) => v !== null))
+    .sort((a, b) => a[0] - b[0]);
+}
+
 function ohlcChange(candles) {
-  if (!Array.isArray(candles) || candles.length < 2) return null;
-  const first = num(candles[0]?.[4]);
-  const last = num(candles[candles.length - 1]?.[4]);
+  const ordered = sortOhlcAsc(candles);
+  if (ordered.length < 2) return null;
+  const first = num(ordered[0]?.[4]);
+  const last = num(ordered[ordered.length - 1]?.[4]);
   if (first === null || last === null || first === 0) return null;
   return round(((last - first) / first) * 100, 2);
 }

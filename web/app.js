@@ -540,16 +540,21 @@ function rainDropsHtml(count) {
 function weatherHistoryStrip(history) {
   if (!Array.isArray(history) || !history.length) return "";
   const days = history.slice(-7);
-  const items = days.map((pt, idx) => {
+  const todayUtcStr = new Date().toISOString().slice(0, 10);
+  const items = days.map((pt) => {
     const dt = new Date(pt.date + "T00:00:00Z");
-    const dayName = Number.isNaN(dt.getTime())
+    const isToday = pt.date === todayUtcStr;
+    const weekday = Number.isNaN(dt.getTime())
       ? pt.date.slice(-2)
-      : idx === days.length - 1
-        ? "Now"
-        : dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+      : dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+    const dayName = isToday ? "Today" : weekday;
+    const fullDate = Number.isNaN(dt.getTime())
+      ? pt.date
+      : dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+    const sentLabel = String(pt.sentiment || "").replace(/_/g, " ");
     const k = weatherKey(pt.value);
     const ico = k === "clear" ? "sun" : k === "cloudy" ? "cloud" : "cloudRain";
-    return '<div class="w-day' + (idx === days.length - 1 ? " today" : "") + '" title="' + esc(pt.date + ": " + pt.value + " (" + pt.sentiment + ")") + '">' +
+    return '<div class="w-day' + (isToday ? " today" : "") + '" title="' + esc(fullDate + ": " + Math.round(pt.value) + (sentLabel ? " (" + sentLabel + ")" : "")) + '">' +
       "<span>" + esc(dayName) + "</span>" +
       svgIcon(ico, "sm") +
       '<span class="w-day-n">' + Math.round(pt.value) + "&deg;</span>" +
@@ -1519,17 +1524,23 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
   });
 
   if (showTime && n > 1) {
-    const hourLabel = (ts) => {
-      const d = new Date(ts);
+    const normMs = (ts) => (ts < 1e12 ? ts * 1000 : ts);
+    const spanMs = Math.abs(normMs(candles[n - 1].t) - normMs(candles[0].t));
+    const isMultiDay = spanMs > 36 * 3600_000;
+    const tickLabel = (ts) => {
+      const d = new Date(normMs(ts));
+      if (isMultiDay) {
+        return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+      }
       return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
     };
     ctx.fillStyle = "#64748b";
     ctx.textAlign = "left";
-    ctx.fillText(hourLabel(candles[0].t), padL, height - 5);
+    ctx.fillText(tickLabel(candles[0].t), padL, height - 5);
     ctx.textAlign = "center";
-    ctx.fillText(hourLabel(candles[Math.floor(n / 2)].t), padL + slot * (n / 2), height - 5);
+    ctx.fillText(tickLabel(candles[Math.floor(n / 2)].t), padL + slot * (n / 2), height - 5);
     ctx.textAlign = "right";
-    ctx.fillText("now", padL + slot * n, height - 5);
+    ctx.fillText(isMultiDay ? "Today" : "now", padL + slot * n, height - 5);
   }
 }
 
@@ -2384,7 +2395,9 @@ async function openTokenDetail(addr) {
 
   const chartLive = await fetchApi("/api/token/" + encodeURIComponent(addr) + "/chart", 15000);
   if (sheetOpen && chartLive && Array.isArray(chartLive.candles) && chartLive.candles.length) {
-    const pts = chartLive.candles.map((c) => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4] }));
+    const pts = chartLive.candles
+      .map((c) => ({ t: c[0] < 1e12 ? c[0] * 1000 : c[0], o: c[1], h: c[2], l: c[3], c: c[4] }))
+      .sort((a, b) => a.t - b.t);
     const low = Math.min(...pts.map((p) => p.l));
     const high = Math.max(...pts.map((p) => p.h));
     const first = pts[0].o;
@@ -2398,7 +2411,7 @@ async function openTokenDetail(addr) {
       '<div class="chart-wrap mini"><canvas id="token-chart-canvas"></canvas></div>' +
       '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
     $("#sheet-body").appendChild(sec);
-    requestAnimationFrame(() => drawCandles($("#token-chart-canvas"), pts, { height: 135, padR: 44, showTime: false }));
+    requestAnimationFrame(() => drawCandles($("#token-chart-canvas"), pts, { height: 145, padR: 46, showTime: true }));
   }
 }
 
