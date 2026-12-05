@@ -10,12 +10,12 @@ which Solana NFT collections are heating up.
 ## What it does
 
 - **Pre-buy token safety scanner, In-App Swap & Watchlist Alerts** — paste any
-  Solana token mint address (or share `/blink/<mint>` / `#token:<mint>` links)
-  to get an instant plain-language **Safety Verdict** (`Clear Forecast`,
+  Solana token mint address (or share universal `/blink/<mint>`, `#token:<mint>`,
+  `#nft:<id>` links across WhatsApp, X, Telegram, Discord, or any app) to get an
+  instant plain-language **Safety Verdict** (`Clear Forecast`,
   `Proceed with Caution`, `Storm Warning`), 24h buy/sell pressure, preview live
-  **Jupiter Swap** routes & swap SOL → token directly in-app, save tokens & NFTs
-  to a live Watchlist with 1-click **Browser Push / Liquidity Drop Alerts**, and
-  share digests to Telegram.
+  **Jupiter Swap** routes & swap SOL → token directly in-app, and save tokens &
+  NFTs to a live Watchlist with 1-click **Browser Push / Liquidity Drop Alerts**.
 - **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
   sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust

@@ -198,6 +198,23 @@ async function copyText(text, okMsg = "Copied to clipboard") {
   }
 }
 
+async function shareUniversal({ title, text, url, copyValue, okMsg }) {
+  const fallbackVal = copyValue || url;
+  const msg = okMsg || "Link copied — paste anywhere to share";
+  if (navigator.share && url) {
+    try {
+      const payload = { title: title || "CoinCast", text: text || "", url };
+      if (!navigator.canShare || navigator.canShare(payload)) {
+        await navigator.share(payload);
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  await copyText(fallbackVal, msg);
+}
+
 /* Coin fallback disc */
 const COIN_GRADIENTS = [
   ["#0284c7", "#38bdf8"],
@@ -783,11 +800,22 @@ function setWatchAlertPrefs(prefs) {
   try { localStorage.setItem(WATCH_ALERTS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
 }
 
-function buildWatchlistTelegramHref(items, liveByKey = {}) {
+function buildWatchlistShareData(items, liveByKey = {}) {
   const originUrl = location.origin;
   if (!items.length) {
-    return "https://t.me/share/url?url=" + encodeURIComponent(originUrl) + "&text=" + encodeURIComponent("CoinCast — Solana Market Weather & Pre-Buy Token Safety Radar");
+    return {
+      url: originUrl,
+      title: "CoinCast Watchlist",
+      text: "CoinCast — Solana Market Weather & Pre-Buy Token Safety Radar",
+      copy: originUrl,
+    };
   }
+  const first = items[0];
+  const singleUrl = items.length === 1
+    ? (first.kind === "nft"
+      ? originUrl + "/share/nft/" + encodeURIComponent(first.id)
+      : originUrl + "/blink/" + first.address)
+    : originUrl;
   const lines = items.slice(0, 8).map((item) => {
     const key = watchItemKey(item);
     const live = liveByKey[key] || item;
@@ -799,8 +827,13 @@ function buildWatchlistTelegramHref(items, liveByKey = {}) {
     const chg = live.change_24h_pct != null ? " (" + chipText(live.change_24h_pct) + ")" : "";
     return "• " + (live.symbol || item.symbol) + (pr ? ": " + pr : "") + chg;
   });
-  const text = "CoinCast Watchlist Digest:\n" + lines.join("\n");
-  return "https://t.me/share/url?url=" + encodeURIComponent(originUrl) + "&text=" + encodeURIComponent(text);
+  const text = "CoinCast Watchlist:\n" + lines.join("\n");
+  return {
+    url: singleUrl,
+    title: "CoinCast Watchlist (" + items.length + ")",
+    text,
+    copy: text + "\n" + singleUrl,
+  };
 }
 
 function evaluateWatchAlerts(items, liveByKey) {
@@ -840,15 +873,15 @@ function evaluateWatchAlerts(items, liveByKey) {
 
 function watchToolsHtml(items, liveByKey = {}) {
   const prefs = getWatchAlertPrefs();
-  const tgHref = buildWatchlistTelegramHref(items, liveByKey);
+  const sh = buildWatchlistShareData(items, liveByKey);
   return '<div class="watch-tools">' +
     '<button type="button" id="watch-alert-toggle" class="btn ghost xs' + (prefs.enabled ? " is-active" : "") + '" aria-pressed="' + (prefs.enabled ? "true" : "false") + '" title="Notify on ±' + prefs.thresholdPct + '% price move or >20% liquidity drop">' +
       svgIcon(prefs.enabled ? "bellRing" : "bell", "sm") + (prefs.enabled ? "Alerts ±" + prefs.thresholdPct + "%" : "Alerts Off") +
     "</button>" +
     (items.length
-      ? '<a id="watch-tg-digest" class="btn ghost xs" href="' + esc(tgHref) + '" target="_blank" rel="noopener" title="Send Watchlist digest to Telegram">' +
-          svgIcon("send", "sm") + "Telegram" +
-        "</a>"
+      ? '<button type="button" id="watch-share-btn" class="btn ghost xs" data-share-url="' + esc(sh.url) + '" data-share-title="' + esc(sh.title) + '" data-share-text="' + esc(sh.text) + '" data-share-copy="' + esc(sh.copy) + '" data-share-msg="Watchlist &amp; link copied — paste anywhere to share" title="Share Watchlist across any app">' +
+          svgIcon("share", "sm") + "Share Link" +
+        "</button>"
       : "") +
   "</div>";
 }
@@ -1228,6 +1261,7 @@ function portfolioResultHtml(d, extra) {
         '<div class="wallet-id">' + svgIcon("wallet", "md") + '<span class="mono">' + esc(shortAddr(d.address)) + "</span></div>" +
         '<div class="wallet-actions">' +
           '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy</button>" +
+          '<button type="button" class="btn ghost sm" data-share-url="' + esc(location.origin + "/share/wallet/" + d.address) + '" data-share-title="' + esc(shortAddr(d.address) + " · CoinCast Wallet") + '" data-share-text="' + esc("Solana Wallet " + shortAddr(d.address) + (d.total_value_usd != null ? " (" + fmtUsd(d.total_value_usd) + ")" : "") + " on CoinCast") + '" data-share-msg="Wallet link copied — paste anywhere to share">' + svgIcon("share", "sm") + "Share Link</button>" +
           '<a class="btn ghost sm" href="https://solscan.io/account/' + esc(d.address) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "Solscan</a>" +
           '<button type="button" id="change-wallet" class="btn ghost sm">Switch Wallet</button>' +
         "</div>" +
@@ -1879,11 +1913,11 @@ function tokenDetailHtml(d) {
   const isNativeSol = d.address === "So11111111111111111111111111111111111111112" || d.address === "11111111111111111111111111111111";
   const blinkUrl = location.origin + "/blink/" + d.address;
   const verdictObj = computeSafetyVerdict(d);
-  const tgSummary = (d.name || d.symbol || "Token") + " (" + (d.symbol || "?") + ") — " +
+  const shareTitle = (d.name || d.symbol || "Token") + " (" + (d.symbol || "SOL") + ") · CoinCast";
+  const shareSummary = (d.name || d.symbol || "Token") + " (" + (d.symbol || "?") + ") — " +
     (verdictObj ? verdictObj.title : "Safety Check") +
     (d.price_usd != null ? " · " + fmtPrice(d.price_usd) : "") +
     (d.reserve_in_usd != null ? " · Liq " + fmtUsd(d.reserve_in_usd) : "");
-  const tgHref = "https://t.me/share/url?url=" + encodeURIComponent(blinkUrl) + "&text=" + encodeURIComponent(tgSummary);
   const blockedSwap = Boolean(d.safety && d.safety.is_honeypot);
 
   const swapPanelHtml = !isNativeSol
@@ -1927,12 +1961,9 @@ function tokenDetailHtml(d) {
       '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
         svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
       "</button>" +
-      '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(blinkUrl) + '" data-copy-msg="Solana Blink URL copied">' +
-        svgIcon("bolt", "sm") + "Copy Blink" +
+      '<button type="button" id="token-share-btn" class="btn ghost sm" data-share-url="' + esc(blinkUrl) + '" data-share-title="' + esc(shareTitle) + '" data-share-text="' + esc(shareSummary) + '" data-share-msg="Token link copied — paste anywhere (WA, X, Telegram, Discord)">' +
+        svgIcon("share", "sm") + "Share Link" +
       "</button>" +
-      '<a class="btn ghost sm" href="' + esc(tgHref) + '" target="_blank" rel="noopener">' +
-        svgIcon("send", "sm") + "Telegram" +
-      "</a>" +
     "</div>" +
     swapPanelHtml +
     '<div class="dl-grid">' +
@@ -1947,6 +1978,7 @@ function tokenDetailHtml(d) {
     safetyRows +
     '<div class="dl-links">' +
       '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Mint</button>" +
+      '<button type="button" class="dl-link" data-copy-addr="' + esc(blinkUrl) + '" data-copy-msg="Share / Blink link copied">' + svgIcon("bolt", "sm") + "Copy Link</button>" +
       linkBtn(jupUrl, "swap", "Jupiter") +
       linkBtn(links.solscan, "external", "Solscan") +
       linkBtn(links.geckoterminal, "external", "GeckoTerminal") +
@@ -1973,6 +2005,11 @@ function nftDetailHtml(d) {
   const name = esc(dash(d.name, "–"));
   const sym = d.symbol ? ' <span class="t1-sub">' + esc(d.symbol) + "</span>" : "";
   const nativeLine = d.floor_price_native != null ? " · " + numID(d.floor_price_native, 2, 3) + " SOL" : "";
+  const nftShareUrl = location.origin + "/share/nft/" + encodeURIComponent(d.id);
+  const nftShareText = (d.name || "Solana NFT") +
+    (d.floor_price_usd != null ? " · Floor " + fmtUsd(d.floor_price_usd) : "") +
+    (d.volume_24h_usd != null ? " · 24h Vol " + fmtUsd(d.volume_24h_usd) : "") +
+    " on CoinCast";
   return (
     '<div class="sheet-title">' + name + sym + "</div>" +
     '<div class="dl-head">' + avatarHtml(d.image, dash(d.name, "?"), "nft big") +
@@ -1980,6 +2017,9 @@ function nftDetailHtml(d) {
     '<div class="sheet-actions">' +
       '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
         svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
+      "</button>" +
+      '<button type="button" id="nft-share-btn" class="btn ghost sm" data-share-url="' + esc(nftShareUrl) + '" data-share-title="' + esc((d.name || "Solana NFT") + " · CoinCast") + '" data-share-text="' + esc(nftShareText) + '" data-share-msg="NFT link copied — paste anywhere to share">' +
+        svgIcon("share", "sm") + "Share Link" +
       "</button>" +
     "</div>" +
     '<div class="dl-grid">' +
@@ -2194,6 +2234,18 @@ function bindEvents() {
       return;
     }
 
+    const shareBtn = e.target.closest("[data-share-url]");
+    if (shareBtn) {
+      shareUniversal({
+        url: shareBtn.dataset.shareUrl,
+        title: shareBtn.dataset.shareTitle,
+        text: shareBtn.dataset.shareText,
+        copyValue: shareBtn.dataset.shareCopy,
+        okMsg: shareBtn.dataset.shareMsg,
+      });
+      return;
+    }
+
     const copyBtn = e.target.closest("[data-copy-addr]");
     if (copyBtn) {
       copyText(copyBtn.dataset.copyAddr, copyBtn.dataset.copyMsg || "Address copied");
@@ -2402,6 +2454,15 @@ function applyHashRoute(forceLoad = false) {
     if (SOLANA_ADDR_RE.test(mint)) {
       if (forceLoad || state.tab !== "home") switchTab("home");
       openTokenDetail(mint);
+      return true;
+    }
+  }
+  if (rawHash.startsWith("nft:")) {
+    let nftId = "";
+    try { nftId = decodeURIComponent(rawHash.slice(4).trim()); } catch { nftId = rawHash.slice(4).trim(); }
+    if (nftId) {
+      if (forceLoad || state.tab !== "home") switchTab("home");
+      openNftDetail(nftId);
       return true;
     }
   }

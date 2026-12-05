@@ -295,6 +295,25 @@ function buildTokenActionGetResponse(token, origin) {
   };
 }
 
+function injectShareMeta(baseHtml, { title, desc, img, url, hashTarget }) {
+  const metaTags = [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:title" content="${escapeHtml(title)}">`,
+    `<meta property="og:description" content="${escapeHtml(desc)}">`,
+    `<meta property="og:image" content="${escapeHtml(img)}">`,
+    `<meta property="og:url" content="${escapeHtml(url)}">`,
+    `<meta name="twitter:card" content="summary">`,
+    `<meta name="twitter:title" content="${escapeHtml(title)}">`,
+    `<meta name="twitter:description" content="${escapeHtml(desc)}">`,
+    `<meta name="twitter:image" content="${escapeHtml(img)}">`,
+    hashTarget
+      ? `<script>if(!location.hash)history.replaceState(null,"","/${escapeHtml(hashTarget)}");</script>`
+      : '',
+  ].filter(Boolean).join('\n  ');
+
+  return baseHtml.replace('</head>', `  ${metaTags}\n</head>`);
+}
+
 function renderBlinkHtml(baseHtml, token, origin) {
   const addr = normalizeMint(token?.address || '');
   const sym = token?.symbol || 'Token';
@@ -306,21 +325,31 @@ function renderBlinkHtml(baseHtml, token, origin) {
     : verdict.summary;
   const img = token?.logo && /^https?:\/\//i.test(token.logo) ? token.logo : `${origin}/coingecko-logo.png`;
   const url = `${origin}/blink/${encodeURIComponent(addr)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#token:${addr}` });
+}
 
-  const metaTags = [
-    `<meta property="og:type" content="website">`,
-    `<meta property="og:title" content="${escapeHtml(title)}">`,
-    `<meta property="og:description" content="${escapeHtml(desc)}">`,
-    `<meta property="og:image" content="${escapeHtml(img)}">`,
-    `<meta property="og:url" content="${escapeHtml(url)}">`,
-    `<meta name="twitter:card" content="summary">`,
-    `<meta name="twitter:title" content="${escapeHtml(title)}">`,
-    `<meta name="twitter:description" content="${escapeHtml(desc)}">`,
-    `<meta name="twitter:image" content="${escapeHtml(img)}">`,
-    `<script>if(!location.hash)history.replaceState(null,"","/#token:${escapeHtml(addr)}");</script>`,
-  ].join('\n  ');
+function renderNftShareHtml(baseHtml, nft, id, origin) {
+  const name = nft?.name || id || 'Solana NFT';
+  const title = `${name} — Solana NFT | CoinCast`;
+  const desc = nft
+    ? `Floor ${fmtCompactUsd(nft.floor_price_usd)} · 24h Vol ${fmtCompactUsd(nft.volume_24h_usd)} · MCap ${fmtCompactUsd(nft.market_cap_usd)}`
+    : 'Solana NFT floor price, 24h volume & momentum powered by CoinGecko.';
+  const img = nft?.image && /^https?:\/\//i.test(nft.image) ? nft.image : `${origin}/coingecko-logo.png`;
+  const url = `${origin}/share/nft/${encodeURIComponent(id)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#nft:${encodeURIComponent(id)}` });
+}
 
-  return baseHtml.replace('</head>', `  ${metaTags}\n</head>`);
+function renderWalletShareHtml(baseHtml, portfolio, address, origin) {
+  const short = address && address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
+  const valStr = portfolio?.total_value_usd != null ? ` (${fmtCompactUsd(portfolio.total_value_usd)})` : '';
+  const title = `Solana Wallet ${short}${valStr} | CoinCast`;
+  const count = Array.isArray(portfolio?.holdings) ? portfolio.holdings.length : null;
+  const desc = count != null
+    ? `Portfolio value ${fmtCompactUsd(portfolio.total_value_usd)} across ${count} SPL tokens · PnL, RWA & Safety Radar on CoinCast.`
+    : 'Read-only Solana wallet balances, PnL, RWA & token safety radar on CoinCast.';
+  const img = `${origin}/coingecko-logo.png`;
+  const url = `${origin}/share/wallet/${encodeURIComponent(address)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#${address}` });
 }
 
 module.exports = {
@@ -334,4 +363,6 @@ module.exports = {
   getActionsJson,
   buildTokenActionGetResponse,
   renderBlinkHtml,
+  renderNftShareHtml,
+  renderWalletShareHtml,
 };

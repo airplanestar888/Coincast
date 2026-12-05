@@ -432,6 +432,30 @@ if (hasWeb) {
     res.type('html').send(actions.renderBlinkHtml(baseHtml, token, requestOrigin(req)));
   });
 
+  app.get('/share/nft/:id', async (req, res) => {
+    const id = String(req.params.id ?? '').trim();
+    const baseHtml = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+    if (!NFT_ID.test(id)) {
+      return res.type('html').send(baseHtml);
+    }
+    const now = Date.now();
+    const hit = cache.get(`nft:${id}`, now);
+    const nft = hit ? hit.value : await cg.getNft(id).then((d) => { cache.set(`nft:${id}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
+    res.type('html').send(actions.renderNftShareHtml(baseHtml, nft, id, requestOrigin(req)));
+  });
+
+  app.get('/share/wallet/:address', async (req, res) => {
+    const address = String(req.params.address ?? '').trim();
+    const baseHtml = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+    if (!SOLANA_ADDRESS.test(address)) {
+      return res.type('html').send(baseHtml);
+    }
+    const now = Date.now();
+    const hit = cache.get(`portfolio:${address}`, now);
+    const pf = hit ? hit.value : await cg.getPortfolio(address).then((d) => { cache.set(`portfolio:${address}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
+    res.type('html').send(actions.renderWalletShareHtml(baseHtml, pf, address, requestOrigin(req)));
+  });
+
   app.use(express.static(WEB_DIR, { extensions: ['html'] }));
   // Client-side routes fall back to index.html, API routes never do.
   app.get('*', (req, res, next) => {
