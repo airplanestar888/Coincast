@@ -424,21 +424,26 @@ function nftRow(c) {
 
 function volumeRow(t, maxVol) {
   const sym = dash(t.symbol, "–");
+  const addr = t.token_address || "";
   const w = Math.max(4, Math.round((t.volume_24h_usd / maxVol) * 100));
   const parts = [
     '<span class="mval">' + fmtUsd(t.volume_24h_usd) + "</span> vol",
     t.share_pct != null ? '<span>' + numID(t.share_pct, 1, 1) + "% share</span>" : "",
   ];
-  return '<div class="row">' +
-    avatarHtml(t.image, sym) +
-    '<div class="meta">' +
-      '<div class="t1">' + esc(dash(t.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>" +
-      metaLineHtml(parts) +
-      '<div class="vbar"><i data-w="' + w + '"></i></div>' +
-    "</div>" +
-    '<div class="num"><div class="t1">' + fmtPrice(t.price_usd) + "</div>" +
-    '<div class="t2">' + chip(t.change_24h_pct) + "</div></div>" +
-  "</div>";
+  const clickAttr = addr
+    ? ' data-gem-addr="' + esc(addr) + '"'
+    : (t.id ? ' data-vol-coin="' + esc(t.id) + '"' : "");
+  return rowCardHtml({
+    cls: clickAttr ? "tap" : "",
+    attr: clickAttr,
+    title: "Inspect token details & safety",
+    avatar: avatarHtml(t.image, sym),
+    titleHtml: '<div class="t1">' + esc(dash(t.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: metaLineHtml(parts) + '<div class="vbar"><i data-w="' + w + '"></i></div>',
+    numHtml: '<div class="t1">' + fmtPrice(t.price_usd) + "</div>" +
+      '<div class="t2">' + chip(t.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+    watchHtml: addr ? rowWatchBtn(addr, t.symbol, t.name, t.image) : "",
+  });
 }
 
 function safetyBadgeList(safe) {
@@ -2793,6 +2798,29 @@ function bindEvents() {
     const gemRowEl = e.target.closest("[data-gem-addr]");
     if (gemRowEl && gemRowEl.dataset.gemAddr) {
       openTokenDetail(gemRowEl.dataset.gemAddr);
+      return;
+    }
+
+    const volCoinEl = e.target.closest("[data-vol-coin]");
+    if (volCoinEl && volCoinEl.dataset.volCoin) {
+      const cid = volCoinEl.dataset.volCoin;
+      const item = lastMarketState?.v?.tokens?.find((x) => x.id === cid);
+      if (item) {
+        $("#sheet-body").innerHTML =
+          '<div class="sheet-title">' + esc(dash(item.name, "–")) + ' <span class="t1-sub">' + esc(dash(item.symbol, "–")) + "</span></div>" +
+          '<div class="dl-head">' + avatarHtml(item.image, dash(item.symbol, "?"), "big") +
+            '<div class="dl-name"><div class="mpills"><span class="mpill">Solana Ecosystem</span></div></div></div>' +
+          '<div class="dl-grid">' +
+            statTile("Price", fmtPrice(item.price_usd)) +
+            statTile("24h Change", item.change_24h_pct != null ? chip(item.change_24h_pct) : null) +
+            statTile("24h Volume", fmtUsd(item.volume_24h_usd), "activity") +
+            statTile("Market Cap", fmtUsd(item.market_cap_usd), "layers") +
+          "</div>" +
+          '<div class="dl-links">' +
+            '<a class="dl-link" href="https://www.coingecko.com/en/coins/' + encodeURIComponent(cid) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko</a>" +
+          "</div>";
+        openSheet();
+      }
       return;
     }
 

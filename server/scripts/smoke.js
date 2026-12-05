@@ -77,6 +77,7 @@ async function hit(label, path, check, expectedStatus = 200) {
 
   results.push(await hit('volume', '/api/volume', (b) => {
     if (!(b.total_volume_24h_usd > 0)) return 'total_volume_24h_usd missing';
+    if (!b.tokens?.[0]?.token_address) return 'top volume token missing Solana token_address';
     b.sample = {
       total_volume_24h_usd: b.total_volume_24h_usd,
       native_volume_24h_usd: b.native_volume_24h_usd,

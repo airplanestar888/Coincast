@@ -207,6 +207,7 @@ const coinMarkets = ({ category, ids, order = 'volume_desc', perPage = 250, page
   });
 
 const coinCategories = () => cgGet('/coins/categories');
+const coinsListWithPlatform = () => cgGet('/coins/list', { include_platform: 'true' });
 
 const newPools = (page = 1, network = 'solana') =>
   cgGet(`/onchain/networks/${network}/new_pools`, { page, include: 'base_token,quote_token,dex' });
@@ -470,11 +471,50 @@ async function getPortfolio(address) {
 // pure Solana activity.
 const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC']);
 const MAX_TOKENS = 25;
+const SOLANA_MINT_MAP_TTL_MS = 6 * 3_600_000;
+let solanaMintMapState = { map: null, expiresAt: 0, pending: null };
+
+async function getSolanaMintMap() {
+  const now = Date.now();
+  if (solanaMintMapState.map && now < solanaMintMapState.expiresAt) {
+    return solanaMintMapState.map;
+  }
+  if (solanaMintMapState.pending) return solanaMintMapState.pending;
+
+  solanaMintMapState.pending = (async () => {
+    try {
+      const list = await coinsListWithPlatform();
+      const map = new Map([
+        ['solana', 'So11111111111111111111111111111111111111112'],
+        ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
+      ]);
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          const mint = item?.platforms?.solana;
+          if (item?.id && typeof mint === 'string' && mint.trim()) {
+            map.set(item.id, mint.trim());
+          }
+        }
+      }
+      solanaMintMapState = { map, expiresAt: Date.now() + SOLANA_MINT_MAP_TTL_MS, pending: null };
+      return map;
+    } catch {
+      solanaMintMapState.pending = null;
+      return solanaMintMapState.map || new Map([
+        ['solana', 'So11111111111111111111111111111111111111112'],
+        ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
+      ]);
+    }
+  })();
+
+  return solanaMintMapState.pending;
+}
 
 async function getVolume() {
-  const [markets, categories] = await Promise.all([
+  const [markets, categories, mintMap] = await Promise.all([
     coinMarkets({ category: 'solana-ecosystem', order: 'volume_desc', perPage: 250, page: 1 }),
     coinCategories().catch(() => []),
+    getSolanaMintMap(),
   ]);
 
   if (!Array.isArray(markets)) throw new UpstreamError('Unexpected /coins/markets payload');
@@ -486,6 +526,7 @@ async function getVolume() {
 
   const tokens = markets.slice(0, MAX_TOKENS).map((coin) => ({
     id: coin.id,
+    token_address: mintMap.get(coin.id) ?? null,
     symbol: String(coin.symbol ?? '').toUpperCase(),
     name: coin.name,
     image: coin.image ?? null,
