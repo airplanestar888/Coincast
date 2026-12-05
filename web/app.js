@@ -387,7 +387,7 @@ function gemRow(g) {
     titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: metaLineHtml(parts, warnBadge),
     numHtml: '<div class="t1">' + fmtPrice(g.price_usd) + "</div>" +
-      '<div class="t2">' + chip(g.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+      '<div class="t2">' + chip(g.change_24h_pct) + "</div>",
     watchHtml: rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image),
   });
 }
@@ -407,7 +407,7 @@ function nftRow(c) {
     titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + "</div>",
     subHtml: metaLineHtml(parts),
     numHtml: '<div class="t1">' + fmtUsd(c.market_cap_usd) + "</div>" +
-      '<div class="t2">' + chip(c.volume_change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+      '<div class="t2">' + chip(c.volume_change_24h_pct) + "</div>",
     watchHtml: rowWatchBtn({
       kind: "nft",
       id: c.id,
@@ -441,7 +441,7 @@ function volumeRow(t, maxVol) {
     titleHtml: '<div class="t1">' + esc(dash(t.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: metaLineHtml(parts) + '<div class="vbar"><i data-w="' + w + '"></i></div>',
     numHtml: '<div class="t1">' + fmtPrice(t.price_usd) + "</div>" +
-      '<div class="t2">' + chip(t.change_24h_pct) + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+      '<div class="t2">' + chip(t.change_24h_pct) + "</div>",
     watchHtml: addr ? rowWatchBtn(addr, t.symbol, t.name, t.image) : "",
   });
 }
@@ -927,7 +927,7 @@ function watchlistRowsHtml(items, liveByKey = {}) {
         titleHtml: '<div class="t1">' + nm + "</div>",
         subHtml: metaLineHtml(parts.some(Boolean) ? parts : ["<span>Solana NFT</span>"]),
         numHtml: '<div class="t1">' + (live.market_cap_usd != null ? fmtUsd(live.market_cap_usd) : (live.floor_price_usd != null ? fmtUsd(live.floor_price_usd) : "View")) + "</div>" +
-          '<div class="t2">' + (live.volume_change_24h_pct != null ? chip(live.volume_change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+          (live.volume_change_24h_pct != null ? '<div class="t2">' + chip(live.volume_change_24h_pct) + "</div>" : ""),
         watchHtml: rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }),
       });
     }
@@ -946,7 +946,7 @@ function watchlistRowsHtml(items, liveByKey = {}) {
       titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
       subHtml: metaLineHtml(parts.some(Boolean) ? parts : ['<span class="mono">' + shortAddr(item.address) + "</span>"]),
       numHtml: '<div class="t1">' + (live.price_usd != null ? fmtPrice(live.price_usd) : "Scan") + "</div>" +
-        '<div class="t2">' + (live.change_24h_pct != null ? chip(live.change_24h_pct) : "") + '<span class="chev">' + svgIcon("chevron", "sm") + "</span></div>",
+        (live.change_24h_pct != null ? '<div class="t2">' + chip(live.change_24h_pct) + "</div>" : ""),
       watchHtml: rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img),
     });
   }).join("") + "</div>";
