@@ -352,6 +352,38 @@ function renderWalletShareHtml(baseHtml, portfolio, address, origin) {
   return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#${address}` });
 }
 
+async function broadcastSignedTransaction(signedTransactionBase64) {
+  const txBase64 = String(signedTransactionBase64 || '').trim();
+  if (!txBase64 || txBase64.length < 64) {
+    const err = new Error('Missing valid signedTransaction payload.');
+    err.status = 400;
+    throw err;
+  }
+  const rpcUrl = String(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com').trim();
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'sendTransaction',
+      params: [
+        txBase64,
+        { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 3 },
+      ],
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || body?.error || !body?.result) {
+    const msg = body?.error?.message || `Solana RPC rejected broadcast (${res.status}).`;
+    const err = new Error(msg);
+    err.status = 400;
+    throw err;
+  }
+  return { signature: body.result };
+}
+
 module.exports = {
   WSOL_MINT,
   ACTIONS_CORS_HEADERS,
@@ -360,6 +392,7 @@ module.exports = {
   getPlatformFeeConfig,
   fetchJupiterQuote,
   buildJupiterSwapTx,
+  broadcastSignedTransaction,
   getActionsJson,
   buildTokenActionGetResponse,
   renderBlinkHtml,

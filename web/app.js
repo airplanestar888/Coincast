@@ -16,6 +16,8 @@ const SOLANA_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const RECENT_WALLETS_KEY = "coincast_recent_wallets_v1";
 const WATCHLIST_KEY = "coincast_watchlist_v1";
 const WATCH_ALERTS_KEY = "coincast_watch_alerts_v1";
+const WALLET_PROVIDER_KEY = "coincast_wallet_provider_v1";
+let connectedWallet = null;
 
 const WALLET_PRESETS = [
   { label: "xStocks Whale", address: "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs" },
@@ -1127,29 +1129,34 @@ function saveRecentWallet(addr) {
 
 function portfolioFormHtml() {
   const recent = getRecentWallets().filter((a) => !WALLET_PRESETS.some((p) => p.address === a));
+  const connectedChip = connectedWallet && connectedWallet.address
+    ? '<button type="button" class="preset-btn" style="border-color:rgba(22,163,74,0.38);color:var(--green-deep);font-weight:800" data-preset-wallet="' + esc(connectedWallet.address) + '">' +
+      svgIcon("wallet", "sm") + esc(connectedWallet.name) + " (" + shortAddr(connectedWallet.address) + ")</button>"
+    : "";
   const presetBtns = [
+    connectedChip,
     ...WALLET_PRESETS.map((p) =>
       '<button type="button" class="preset-btn" data-preset-wallet="' + esc(p.address) + '">' +
       svgIcon("sparkles", "sm") + esc(p.label) + " (" + shortAddr(p.address) + ")</button>",
     ),
-    ...recent.map((addr) =>
+    ...recent.filter((a) => !connectedWallet || a !== connectedWallet.address).map((addr) =>
       '<button type="button" class="preset-btn" data-preset-wallet="' + esc(addr) + '">' +
       svgIcon("clock", "sm") + shortAddr(addr) + "</button>",
     ),
-  ].join("");
+  ].filter(Boolean).join("");
 
   return (
     '<section class="card span-12">' +
       '<div class="card-head"><h2>Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
-      '<p class="desc">Paste any Solana wallet address or try a sample wallet to inspect balances, PnL, tokenized stocks (RWA), and on-chain red flags. No signing required.</p>' +
+      '<p class="desc">Connect Phantom, Solflare, Backpack, or OKX — or paste any Solana wallet address to inspect balances, PnL, tokenized stocks (RWA), and on-chain red flags.</p>' +
       '<form id="wallet-form" autocomplete="off">' +
         '<div class="field">' +
           '<input type="text" id="wallet-input" class="wallet" placeholder="Paste Solana wallet address (32–44 base58 chars)…" spellcheck="false" autocomplete="off">' +
           '<button type="submit" class="btn">' + svgIcon("search", "sm") + "Inspect Wallet</button>" +
-          '<button type="button" id="connect-phantom" class="btn ghost">' + svgIcon("wallet", "sm") + "Phantom</button>" +
+          '<button type="button" id="connect-wallet-btn" class="btn ghost">' + svgIcon("wallet", "sm") + (connectedWallet ? esc(connectedWallet.name) : "Connect Wallet") + "</button>" +
         "</div>" +
       "</form>" +
-      '<div class="preset-row"><span class="preset-label">Try sample:</span>' + presetBtns + "</div>" +
+      '<div class="preset-row"><span class="preset-label">Quick pick:</span>' + presetBtns + "</div>" +
     "</section>"
   );
 }
@@ -1773,40 +1780,323 @@ async function refreshInAppSwapQuote() {
 
 const debouncedSwapQuote = debounce(refreshInAppSwapQuote, 260);
 
-function detectSolanaProvider() {
-  if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
-  if (window.solflare?.isSolflare) return window.solflare;
-  if (window.backpack?.solana) return window.backpack.solana;
-  if (window.solana) return window.solana;
-  return null;
+/* ---------------- Solana Multi-Wallet Connect (Phantom, Solflare, Backpack, OKX) ---------------- */
+
+const SOLANA_WALLETS = [
+  {
+    id: "phantom",
+    name: "Phantom",
+    dotColor: "#7c3aed",
+    bg: "linear-gradient(135deg,#551BF9,#AB9FF2)",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.6 8.2C18.1 4.9 15.2 2.5 11.7 2.5c-4.3 0-7.7 3.6-7.7 8 0 5.3 3.2 11 5.9 11 1.3 0 2.1-.9 2.6-1.8.4.8 1.1 1.4 2.1 1.4 1.3 0 2.2-.9 2.6-1.9.4.6 1 .9 1.7.9 1.4 0 2.6-1.7 2.6-4.2 0-3.4-1.2-6.1-2.9-7.7ZM10.2 11.5a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4Zm4.1 0a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4Z"/></svg>',
+    getProvider: () => {
+      if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
+      if (window.solana?.isPhantom && !window.solana?.isSolflare && !window.solana?.isBackpack) return window.solana;
+      return null;
+    },
+    mobileUrl: () => "https://phantom.app/ul/browse/" + encodeURIComponent(location.href) + "?ref=" + encodeURIComponent(location.origin),
+    installUrl: "https://phantom.app/download",
+  },
+  {
+    id: "solflare",
+    name: "Solflare",
+    dotColor: "#f97316",
+    bg: "linear-gradient(135deg,#FC7227,#FFB800)",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5 15.2 8l6.3 1.2-4.4 4.7.9 6.4L12 17.4 6 20.3l.9-6.4L2.5 9.2 8.8 8 12 2.5Z"/></svg>',
+    getProvider: () => {
+      if (window.solflare?.isSolflare) return window.solflare;
+      if (window.solana?.isSolflare) return window.solana;
+      return null;
+    },
+    mobileUrl: () => "https://solflare.com/ul/v1/browse/" + encodeURIComponent(location.href) + "?ref=" + encodeURIComponent(location.origin),
+    installUrl: "https://solflare.com/download",
+  },
+  {
+    id: "backpack",
+    name: "Backpack",
+    dotColor: "#e11d48",
+    bg: "linear-gradient(135deg,#E33E3F,#FB7185)",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="5" y="7" width="14" height="13" rx="4"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/><path d="M9 13h6"/></svg>',
+    getProvider: () => window.backpack?.solana || window.xnft?.solana || (window.solana?.isBackpack ? window.solana : null),
+    mobileUrl: () => "https://backpack.app/downloads",
+    installUrl: "https://backpack.app/downloads",
+  },
+  {
+    id: "okx",
+    name: "OKX Wallet",
+    dotColor: "#0f172a",
+    bg: "linear-gradient(135deg,#0f172a,#334155)",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="5" height="5" rx="1"/><rect x="15" y="4" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="4" y="15" width="5" height="5" rx="1"/><rect x="15" y="15" width="5" height="5" rx="1"/></svg>',
+    getProvider: () => window.okxwallet?.solana || null,
+    mobileUrl: () => "https://www.okx.com/download?deeplink=" + encodeURIComponent("okx://wallet/dapp/url?dappUrl=" + encodeURIComponent(location.href)),
+    installUrl: "https://www.okx.com/web3",
+  },
+];
+
+let walletModalOpen = false;
+let pendingWalletCallback = null;
+let pendingWalletFallbackHref = null;
+const boundProviders = new WeakSet();
+
+function isMobileDevice() {
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+}
+
+function getWalletEntries() {
+  const list = SOLANA_WALLETS.map((w) => ({ ...w, provider: w.getProvider() }));
+  if (window.solana && !list.some((w) => w.provider === window.solana)) {
+    list.unshift({
+      id: "injected",
+      name: "Browser Solana Wallet",
+      dotColor: "#0284c7",
+      bg: "linear-gradient(135deg,#0284c7,#14b8a6)",
+      svg: svgIcon("wallet"),
+      getProvider: () => window.solana,
+      provider: window.solana,
+      mobileUrl: () => location.href,
+      installUrl: "https://solana.com/solana-wallets",
+    });
+  }
+  return list.sort((a, b) => Number(Boolean(b.provider)) - Number(Boolean(a.provider)));
+}
+
+function updateTopbarWalletBtn() {
+  const btn = $("#topbar-wallet-btn");
+  if (!btn) return;
+  if (connectedWallet && connectedWallet.address) {
+    btn.classList.add("is-connected");
+    btn.title = "Connected via " + connectedWallet.name + " (" + connectedWallet.address + ")";
+    btn.innerHTML =
+      '<span class="w-dot" style="background:' + esc(connectedWallet.dotColor || "#22c55e") + '"></span>' +
+      '<span>' + esc(shortAddr(connectedWallet.address)) + "</span>";
+  } else {
+    btn.classList.remove("is-connected");
+    btn.title = "Connect Phantom, Solflare, Backpack, or OKX Wallet";
+    btn.innerHTML = svgIcon("wallet", "sm") + '<span id="topbar-wallet-label">Connect</span>';
+  }
+}
+
+function bindProviderEvents(provider, entry) {
+  if (!provider || typeof provider.on !== "function" || boundProviders.has(provider)) return;
+  boundProviders.add(provider);
+  provider.on("accountChanged", (newPubKey) => {
+    if (connectedWallet && connectedWallet.provider === provider) {
+      const addr = newPubKey ? newPubKey.toString() : "";
+      if (addr && SOLANA_ADDR_RE.test(addr)) {
+        connectedWallet.address = addr;
+        saveRecentWallet(addr);
+        updateTopbarWalletBtn();
+        toast("Switched account to " + shortAddr(addr));
+        if (state.tab === "portfolio") openWallet(addr);
+      } else {
+        disconnectSolanaWallet(true);
+      }
+    }
+  });
+  provider.on("disconnect", () => {
+    if (connectedWallet && connectedWallet.provider === provider) {
+      disconnectSolanaWallet(true);
+    }
+  });
+}
+
+async function connectWalletById(walletId, silent = false) {
+  const entries = getWalletEntries();
+  const entry = entries.find((w) => w.id === walletId);
+  if (!entry) return null;
+  const provider = entry.getProvider();
+
+  if (!provider) {
+    if (silent) return null;
+    if (isMobileDevice()) {
+      window.location.href = entry.mobileUrl();
+      return null;
+    }
+    toast("Opening " + entry.name + " download page — refresh after installing.");
+    window.open(entry.installUrl, "_blank", "noopener");
+    return null;
+  }
+
+  try {
+    let resp;
+    if (silent) {
+      if (entry.id === "solflare") {
+        if (!provider.isConnected || !provider.publicKey) return null;
+      } else {
+        resp = await provider.connect({ onlyIfTrusted: true });
+      }
+    } else {
+      resp = await provider.connect();
+    }
+    const pubkey = (resp && resp.publicKey ? resp.publicKey : provider.publicKey)?.toString();
+    if (!pubkey || !SOLANA_ADDR_RE.test(pubkey)) {
+      if (!silent) toast("Could not read public key from " + entry.name + ".");
+      return null;
+    }
+    connectedWallet = {
+      id: entry.id,
+      name: entry.name,
+      dotColor: entry.dotColor,
+      address: pubkey,
+      provider,
+    };
+    try { localStorage.setItem(WALLET_PROVIDER_KEY, entry.id); } catch { /* ignore */ }
+    saveRecentWallet(pubkey);
+    bindProviderEvents(provider, entry);
+    updateTopbarWalletBtn();
+    if (!silent) {
+      toast(entry.name + " connected (" + shortAddr(pubkey) + ")");
+      closeWalletModal();
+      if (state.tab === "portfolio" && !state.wallet && !pendingWalletCallback) {
+        openWallet(pubkey);
+      }
+      const cb = pendingWalletCallback;
+      pendingWalletCallback = null;
+      if (typeof cb === "function") cb(connectedWallet);
+    } else if (state.tab === "portfolio" && !state.wallet) {
+      $("#portfolio-root").innerHTML = portfolioFormHtml();
+    }
+    return connectedWallet;
+  } catch {
+    if (!silent) toast(entry.name + " connection cancelled.");
+    return null;
+  }
+}
+
+async function disconnectSolanaWallet(fromEvent = false) {
+  const prev = connectedWallet;
+  connectedWallet = null;
+  try { localStorage.removeItem(WALLET_PROVIDER_KEY); } catch { /* ignore */ }
+  if (!fromEvent && prev?.provider && typeof prev.provider.disconnect === "function") {
+    try { await prev.provider.disconnect(); } catch { /* ignore */ }
+  }
+  updateTopbarWalletBtn();
+  closeWalletModal();
+  if (state.tab === "portfolio" && !state.wallet) {
+    $("#portfolio-root").innerHTML = portfolioFormHtml();
+  }
+  toast("Wallet disconnected");
+}
+
+function renderWalletModalBody(mode = "auto") {
+  const body = $("#wallet-modal-body");
+  if (!body) return;
+
+  if (connectedWallet && mode !== "pick" && mode !== "switch") {
+    body.innerHTML =
+      '<div class="wmodal-title">Connected Wallet</div>' +
+      '<p class="wmodal-sub">Read-only portfolio radar &amp; Jupiter in-app swap signing.</p>' +
+      '<div class="wconn-card">' +
+        '<div class="wconn-provider">' + esc(connectedWallet.name) + " · Mainnet</div>" +
+        '<div class="wconn-addr">' + esc(connectedWallet.address) + "</div>" +
+      "</div>" +
+      '<div class="wconn-actions">' +
+        '<button type="button" class="btn" id="wmodal-open-pf">' + svgIcon("radar", "sm") + "Inspect My Portfolio &amp; Safety</button>" +
+        '<div style="display:flex;gap:8px">' +
+          '<button type="button" class="btn ghost sm" style="flex:1" data-copy-addr="' + esc(connectedWallet.address) + '">' + svgIcon("copy", "sm") + "Copy Address</button>" +
+          '<button type="button" class="btn ghost sm" style="flex:1" id="wmodal-switch">' + svgIcon("swap", "sm") + "Switch Wallet</button>" +
+        "</div>" +
+        '<button type="button" class="btn ghost sm" id="wmodal-disconnect" style="color:var(--red-deep)">Disconnect</button>' +
+      "</div>";
+    return;
+  }
+
+  const mobile = isMobileDevice();
+  const entries = getWalletEntries();
+  const rows = entries.map((w) => {
+    const detected = Boolean(w.provider);
+    const badgeCls = detected ? "detected" : (mobile ? "app" : "");
+    const badgeTxt = detected ? "Detected" : (mobile ? "Open App" : "Install ↗");
+    const desc = detected
+      ? "Ready to connect in browser"
+      : (mobile ? "Open CoinCast inside " + w.name + " app" : "Browser extension & mobile wallet");
+    return (
+      '<button type="button" class="wopt" data-connect-wallet-id="' + esc(w.id) + '">' +
+        '<span class="wopt-ico" style="background:' + w.bg + '">' + w.svg + "</span>" +
+        '<span class="wopt-meta">' +
+          '<div class="wopt-name">' + esc(w.name) + "</div>" +
+          '<div class="wopt-desc">' + esc(desc) + "</div>" +
+        "</span>" +
+        '<span class="wopt-badge ' + badgeCls + '">' + badgeTxt + "</span>" +
+      "</button>"
+    );
+  }).join("");
+
+  const fallbackBtn = pendingWalletFallbackHref
+    ? '<a class="btn ghost sm" style="margin-top:10px;width:100%;justify-content:center" href="' + esc(pendingWalletFallbackHref) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "Or swap directly on Jupiter (jup.ag)</a>"
+    : "";
+
+  body.innerHTML =
+    '<div class="wmodal-title">Connect Solana Wallet</div>' +
+    '<p class="wmodal-sub">Connect Phantom, Solflare, Backpack, or OKX for instant Wallet Radar &amp; In-App Jupiter Swaps.</p>' +
+    '<div class="wopt-list">' + rows + "</div>" +
+    fallbackBtn;
+}
+
+function openWalletModal({ mode = "auto", onConnected = null, fallbackHref = null } = {}) {
+  pendingWalletCallback = onConnected;
+  pendingWalletFallbackHref = fallbackHref;
+  renderWalletModalBody(mode);
+  const bd = $("#wallet-backdrop");
+  const md = $("#wallet-modal");
+  if (!bd || !md) return;
+  walletModalOpen = true;
+  bd.hidden = false;
+  md.hidden = false;
+  requestAnimationFrame(() => {
+    bd.classList.add("show");
+    md.classList.add("show");
+  });
+}
+
+function closeWalletModal() {
+  if (!walletModalOpen) return;
+  walletModalOpen = false;
+  pendingWalletFallbackHref = null;
+  const bd = $("#wallet-backdrop");
+  const md = $("#wallet-modal");
+  if (bd) bd.classList.remove("show");
+  if (md) md.classList.remove("show");
+  setTimeout(() => {
+    if (!walletModalOpen) {
+      if (bd) bd.hidden = true;
+      if (md) md.hidden = true;
+    }
+  }, 240);
+}
+
+function uint8ToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
 }
 
 async function executeInAppSwap() {
   if (!activeTokenData || !activeTokenData.address) return;
   const jupFallback = "https://jup.ag/swap/SOL-" + encodeURIComponent(activeTokenData.address);
-  const provider = detectSolanaProvider();
-  if (!provider) {
-    toast("No browser wallet found — opening pre-filled Jupiter Swap");
-    window.open(jupFallback, "_blank", "noopener");
-    return;
-  }
   if (!activeSwapQuote || !activeSwapQuote.quote_response) {
     toast("Wait for live swap quote first.");
     return;
   }
 
+  if (!connectedWallet || !connectedWallet.provider) {
+    openWalletModal({
+      mode: "pick",
+      fallbackHref: jupFallback,
+      onConnected: () => executeInAppSwap(),
+    });
+    return;
+  }
+
+  const provider = connectedWallet.provider;
+  const pubkey = connectedWallet.address;
   const btn = $("#swap-exec-btn");
   const origHtml = btn ? btn.innerHTML : "";
   try {
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = "Connecting wallet…";
+      btn.innerHTML = "Building Jupiter transaction…";
     }
-    const resp = await provider.connect();
-    const pubkey = (resp && resp.publicKey ? resp.publicKey : provider.publicKey)?.toString();
-    if (!pubkey) throw new Error("Wallet public key unavailable.");
-
-    if (btn) btn.innerHTML = "Building Jupiter transaction…";
     const buildRes = await fetch("/api/swap/tx", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1820,24 +2110,35 @@ async function executeInAppSwap() {
       throw new Error(buildJson?.error?.message || "Could not build swap transaction.");
     }
 
-    if (btn) btn.innerHTML = "Confirm in wallet…";
+    if (btn) btn.innerHTML = "Confirm in " + esc(connectedWallet.name) + "…";
     const rawBytes = Uint8Array.from(atob(buildJson.swap_transaction), (c) => c.charCodeAt(0));
+    const vtx = window.solanaWeb3?.VersionedTransaction
+      ? window.solanaWeb3.VersionedTransaction.deserialize(rawBytes)
+      : null;
+
     let signature = null;
-    if (typeof provider.request === "function") {
+    if (vtx && typeof provider.signAndSendTransaction === "function") {
       try {
-        const resReq = await provider.request({
-          method: "signAndSendTransaction",
-          params: { message: buildJson.swap_transaction },
-        });
-        signature = resReq?.signature || resReq;
-      } catch {
-        // Fall through if provider expects VersionedTransaction or external handoff
+        const signed = await provider.signAndSendTransaction(vtx);
+        signature = signed?.signature || signed;
+      } catch (signErr) {
+        if (/reject|cancel|denied/i.test(signErr?.message || "")) throw signErr;
       }
     }
-    if (!signature && window.solanaWeb3?.VersionedTransaction) {
-      const vtx = window.solanaWeb3.VersionedTransaction.deserialize(rawBytes);
-      const signed = await provider.signAndSendTransaction(vtx);
-      signature = signed?.signature || signed;
+    if (!signature && vtx && typeof provider.signTransaction === "function") {
+      const signedTx = await provider.signTransaction(vtx);
+      const signedB64 = uint8ToBase64(signedTx.serialize());
+      if (btn) btn.innerHTML = "Broadcasting to Solana…";
+      const sendRes = await fetch("/api/swap/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signedTransaction: signedB64 }),
+      });
+      const sendJson = await sendRes.json().catch(() => null);
+      if (!sendRes.ok || !sendJson?.signature) {
+        throw new Error(sendJson?.error?.message || "Solana RPC broadcast failed.");
+      }
+      signature = sendJson.signature;
     }
     if (!signature) {
       toast("Opening Jupiter to finalize signature…");
@@ -1845,7 +2146,7 @@ async function executeInAppSwap() {
       return;
     }
 
-    toast("Swap submitted on Solana!");
+    toast("Swap submitted via " + connectedWallet.name + "!");
     const box = $("#swap-quote-box");
     if (box) {
       box.innerHTML +=
@@ -2276,6 +2577,40 @@ function bindEvents() {
       return;
     }
 
+    if (e.target.closest("#topbar-wallet-btn")) {
+      openWalletModal({ mode: "auto" });
+      return;
+    }
+
+    const walletOptBtn = e.target.closest("[data-connect-wallet-id]");
+    if (walletOptBtn) {
+      connectWalletById(walletOptBtn.dataset.connectWalletId, false);
+      return;
+    }
+
+    if (e.target.closest("#wmodal-open-pf")) {
+      const addr = connectedWallet && connectedWallet.address;
+      closeWalletModal();
+      if (addr) openWallet(addr);
+      return;
+    }
+
+    if (e.target.closest("#wmodal-switch")) {
+      renderWalletModalBody("switch");
+      return;
+    }
+
+    if (e.target.closest("#wmodal-disconnect")) {
+      disconnectSolanaWallet(false);
+      return;
+    }
+
+    if (e.target.closest("#wallet-modal-close") || e.target === $("#wallet-backdrop")) {
+      pendingWalletCallback = null;
+      closeWalletModal();
+      return;
+    }
+
     if (e.target.closest("#sheet-close") || e.target === $("#sheet-backdrop")) closeSheet();
   });
 
@@ -2287,7 +2622,14 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sheetOpen) closeSheet();
+    if (e.key === "Escape") {
+      if (walletModalOpen) {
+        pendingWalletCallback = null;
+        closeWalletModal();
+      } else if (sheetOpen) {
+        closeSheet();
+      }
+    }
   });
 
   $("#home-root").addEventListener("submit", (e) => {
@@ -2325,18 +2667,13 @@ function bindEvents() {
       return;
     }
 
-    if (e.target.closest("#connect-phantom")) {
-      const sol = window.solana;
-      if (!sol || !sol.isPhantom) {
-        toast("Phantom extension not detected — paste an address or pick a sample wallet.");
-        return;
-      }
-      sol.connect({ onlyIfTrusted: false })
-        .then((res) => {
-          const addr = res && res.publicKey && res.publicKey.toString();
-          if (addr) openWallet(addr);
-        })
-        .catch(() => toast("Wallet connection cancelled."));
+    if (e.target.closest("#connect-wallet-btn")) {
+      openWalletModal({
+        mode: connectedWallet ? "switch" : "pick",
+        onConnected: (w) => {
+          if (w && w.address) openWallet(w.address);
+        },
+      });
       return;
     }
 
@@ -2475,9 +2812,17 @@ function applyHashRoute(forceLoad = false) {
 
 function init() {
   bindEvents();
+  updateTopbarWalletBtn();
   if (!applyHashRoute(true)) {
     switchTab("home");
   }
+
+  // Eagerly restore trusted Solana wallet session (Phantom, Solflare, Backpack, OKX) without popup
+  setTimeout(() => {
+    let savedId = null;
+    try { savedId = localStorage.getItem(WALLET_PROVIDER_KEY); } catch { /* ignore */ }
+    if (savedId) connectWalletById(savedId, true);
+  }, 260);
 
   setInterval(() => {
     Object.keys(epCache).forEach((k) => { epCache[k].force = true; });

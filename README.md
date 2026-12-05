@@ -16,11 +16,12 @@ which Solana NFT collections are heating up.
   `Proceed with Caution`, `Storm Warning`), 24h buy/sell pressure, preview live
   **Jupiter Swap** routes & swap SOL → token directly in-app, and save tokens &
   NFTs to a live Watchlist with 1-click **Browser Push / Liquidity Drop Alerts**.
-- **Wallet radar (Portfolio)** — paste any Solana address (or pick a 1-tap
-  sample wallet / `#<address>` URL, or optional read-only Phantom connect) to
+- **Wallet radar & Multi-Wallet Connect (Portfolio)** — connect **Phantom**,
+  **Solflare**, **Backpack**, or **OKX Wallet** (extension + mobile deep links)
+  or paste any Solana address (`#<address>` / `/share/wallet/<address>`) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
   filtering, and on-chain safety flags (`GT Score`, mint/freeze authority,
-  honeypot). Read-only — no signing or account creation.
+  honeypot).
 - **Live volume** — 24h trading volume for the Solana ecosystem, native volume
   (stablecoins excluded) vs total, and the most-traded coins.
 - **Gems** — new Solana pools (`<=48h`) that hit $1M FDV, with real volume and

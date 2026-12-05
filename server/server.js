@@ -307,6 +307,15 @@ app.post('/api/swap/tx', async (req, res, next) => {
   }
 });
 
+app.post('/api/swap/send', async (req, res, next) => {
+  try {
+    const sent = await actions.broadcastSignedTransaction(req.body?.signedTransaction);
+    res.json({ ...sent, meta: { served_at: new Date().toISOString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/actions/token/:address', async (req, res) => {
   const address = String(req.params.address ?? '').trim();
   if (!SOLANA_ADDRESS.test(address)) {
