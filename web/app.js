@@ -304,6 +304,38 @@ async function fetchApi(path, timeoutMs = 4000) {
 }
 
 const epCache = {};
+const SPLASH_BOOT_TS = typeof performance !== "undefined" ? performance.now() : Date.now();
+const SPLASH_MIN_MS = 280;
+const SPLASH_STATUS_BY_EP = {
+  greed: "Market Weather synced…",
+  volume: "Solana volume synced…",
+  gems: "Scanning fresh Solana pools…",
+  nfts: "Loading NFT momentum…",
+  trends: "Reading OHLC trend signals…",
+  globalMarket: "Global market synced…",
+};
+let splashDismissed = false;
+
+function setSplashStatus(text) {
+  if (splashDismissed || !text) return;
+  const el = document.getElementById("splash-status");
+  if (el) el.textContent = text;
+}
+
+function dismissSplash() {
+  if (splashDismissed) return;
+  splashDismissed = true;
+  const el = document.getElementById("app-splash");
+  if (!el) return;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const wait = Math.max(0, SPLASH_MIN_MS - (now - SPLASH_BOOT_TS));
+  setTimeout(() => {
+    el.classList.add("is-done");
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 400);
+  }, wait);
+}
 
 async function ep(name, path, timeoutMs) {
   const hit = epCache[name];
@@ -312,6 +344,9 @@ async function ep(name, path, timeoutMs) {
   const live = await fetchApi(path, timeoutMs);
   if (live != null) {
     epCache[name] = { data: live, ts: Date.now(), force: false, source: "live" };
+    if (!splashDismissed && SPLASH_STATUS_BY_EP[name]) {
+      setSplashStatus(SPLASH_STATUS_BY_EP[name]);
+    }
     updateIsland();
   }
   return live;
@@ -1222,6 +1257,7 @@ async function loadHome() {
     $("#home-root").innerHTML = viewErrorHtml(
       "Market data is not available right now — check that the backend server and COINGECKO_API_KEY are configured.",
     );
+    dismissSplash();
     return;
   }
 
@@ -1265,6 +1301,7 @@ async function loadHome() {
 
   refreshWatchlistBox();
   scheduleCardDepth();
+  dismissSplash();
 }
 
 /* ---------------- MARKET (Solana Spotlight ↔ All Market) ---------------- */
@@ -1501,10 +1538,12 @@ async function loadMarket() {
       root.innerHTML = marketScopeBarHtml("global") + viewErrorHtml(
         "Global market data is not available right now — check that the backend server is running.",
       );
+      dismissSplash();
       return;
     }
     lastGlobalMarketState = gm;
     renderGlobalMarketCards(gm);
+    dismissSplash();
     return;
   }
 
@@ -1519,6 +1558,7 @@ async function loadMarket() {
     root.innerHTML = marketScopeBarHtml("solana") + viewErrorHtml(
       "Market data is not available right now — check that the backend server is running.",
     );
+    dismissSplash();
     return;
   }
 
@@ -1526,6 +1566,7 @@ async function loadMarket() {
   const nftsAll = [...(n?.collections || [])].sort((a, b) => b.volume_change_24h_pct - a.volume_change_24h_pct);
   lastMarketState = { v, gemsAll, nftsAll };
   renderMarketCards(v, gemsAll, nftsAll);
+  dismissSplash();
 }
 
 /* ---------------- PORTFOLIO (Wallet Radar) ---------------- */
@@ -1727,6 +1768,7 @@ async function loadPortfolioView() {
   const root = $("#portfolio-root");
   if (!state.wallet) {
     root.innerHTML = portfolioFormHtml();
+    dismissSplash();
     return;
   }
 
@@ -1741,6 +1783,7 @@ async function loadPortfolioView() {
   if (pfSrc === "live" && state.wallet === pfAddr && Date.now() - pfTs < REFRESH_MS) {
     data = pfData;
   } else {
+    setSplashStatus("Inspecting Solana wallet balances…");
     const live = await fetchApi("/api/portfolio?address=" + encodeURIComponent(state.wallet), 20000);
     if (!live) {
       pfSrc = null;
@@ -1748,6 +1791,7 @@ async function loadPortfolioView() {
       root.innerHTML = viewErrorHtml(
         "Wallet data could not be loaded — check the Solana address and verify the backend is running.",
       ) + portfolioFormHtml();
+      dismissSplash();
       return;
     }
     data = live;
@@ -1760,6 +1804,7 @@ async function loadPortfolioView() {
 
   root.innerHTML = portfolioResultHtml(data, pfContext);
   scheduleCardDepth();
+  dismissSplash();
 
   const [pnlLive, safetyLive, rwaData] = await Promise.all([
     fetchApi("/api/pnl?address=" + encodeURIComponent(state.wallet), 15000),
@@ -1992,6 +2037,7 @@ async function loadAlertsView() {
     $("#alert-root").innerHTML = viewErrorHtml(
       "Signal data is not available right now — check that the backend server is running.",
     );
+    dismissSplash();
     return;
   }
 
@@ -2034,6 +2080,7 @@ async function loadAlertsView() {
   });
   drawChart();
   scheduleCardDepth();
+  dismissSplash();
 }
 
 /* ---------------- Detail Sheet (Token & NFT) ---------------- */
@@ -3373,6 +3420,7 @@ function applyHashRoute(forceLoad = false) {
 }
 
 function init() {
+  setTimeout(dismissSplash, 5000);
   bindEvents();
   updateTopbarWalletBtn();
   if (!applyHashRoute(true)) {
