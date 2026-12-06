@@ -1206,7 +1206,7 @@ async function loadHome() {
       : "") +
 
     (nftTop.length
-      ? '<section class="card span-6"><div class="card-head"><h2>' + panelMarkHtml("flame", "violet") + 'Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
+      ? '<section class="card span-6"><div class="card-head"><h2>' + panelMarkHtml("flame", "flame") + 'Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
         '<div class="rows">' + nftTop.map(nftRow).join("") + "</div></section>"
       : "");
 
@@ -1479,7 +1479,7 @@ function portfolioResultHtml(d, extra) {
     "</section>" +
 
     '<section class="card card-hero span-12">' +
-      '<div class="card-head"><h2>' + panelMarkHtml("wallet", "blue") + 'Portfolio Value</h2><span class="head-badge">' + svgIcon("clock", "sm") + (d.updated_at ? relTime(d.updated_at) : "Live") + "</span></div>" +
+      '<div class="card-head"><h2>' + panelMarkHtml("wallet", "indigo") + 'Portfolio Value</h2><span class="head-badge">' + svgIcon("clock", "sm") + (d.updated_at ? relTime(d.updated_at) : "Live") + "</span></div>" +
       '<div class="big">' + fmtUsd(d.total_value_usd) + "</div>" +
       '<p class="hero-sub"><span>' + holdings.length + " fungible SPL tokens</span><span>·</span><span>" + mainHoldings.length + " liquid (&ge;$1)</span></p>" +
       allocationBarHtml(holdings, d.total_value_usd) +
@@ -1775,7 +1775,7 @@ async function loadAlertsView() {
 
   $("#alert-root").innerHTML =
     '<section class="card span-7">' +
-      '<div class="chart-head"><h2>' + panelMarkHtml("candlestick", "blue") + "Price Chart</h2>" +
+      '<div class="chart-head"><h2>' + panelMarkHtml("candlestick", "indigo") + "Price Chart</h2>" +
         '<select id="sym-select" class="sym" aria-label="Pick a coin">' +
         syms.map((s) => '<option value="' + esc(s) + '"' + (s === state.chartSymbol ? " selected" : "") + ">" + esc(s) + "</option>").join("") +
         "</select></div>" +
