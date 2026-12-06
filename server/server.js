@@ -39,8 +39,9 @@ const STALE_IF_ERROR_MS = 10 * 60_000;
 const MAX_BODY = '8kb';
 
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-// CoinGecko NFT ids are slugs: lowercase letters, digits and hyphens.
+// CoinGecko NFT and coin ids are slugs: letters, digits, hyphens and underscores.
 const NFT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,119}$/;
+const COIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 
 const cache = new cacheLib.TTLCache();
 
@@ -152,6 +153,10 @@ app.get('/api', (req, res) => {
     endpoints: {
       '/api/portfolio?address=<solana wallet>': 'Balances for a Solana wallet (read-only)',
       '/api/volume': '24h Solana ecosystem trading volume + top tokens',
+      '/api/market/global': 'Global crypto pulse (total market cap, dominance) + top global coins, gainers & most traded',
+      '/api/coin/:id': 'Global coin market overview (rank, price, MCap, FDV, ATH, supply & links)',
+      '/api/coin/:id/chart': '7-day CoinGecko OHLC candlestick bars for any global coin',
+      '/api/coins/multi?ids=<csv>': 'Batch live market figures for up to 30 global CoinGecko coin IDs',
       '/api/gems': 'New Solana pools (<48h) with FDV >= $1M',
       '/api/nfts': 'Solana NFT collections ordered by 24h volume momentum',
       '/api/nfts/:id': 'Metadata for one CoinGecko NFT collection',
@@ -192,10 +197,43 @@ app.get('/api/portfolio', (req, res, next) => {
 });
 
 app.get('/api/volume', cached('volume', cacheLib.DEFAULT_TTL_MS, () => cg.getVolume()));
+app.get('/api/market/global', cached('market:global', cacheLib.DEFAULT_TTL_MS, () => cg.getGlobalMarket()));
 app.get('/api/gems', cached('gems', cacheLib.DEFAULT_TTL_MS, () => cg.getGems()));
 app.get('/api/nfts', cached('nfts', cacheLib.DEFAULT_TTL_MS, () => cg.getNfts()));
 app.get('/api/trends', cached('trends', cacheLib.DEFAULT_TTL_MS, () => cg.getTrends()));
 app.get('/api/greed', cached('greed', cacheLib.DEFAULT_TTL_MS, () => cg.getGreed()));
+
+app.get('/api/coin/:id', (req, res, next) => {
+  const id = String(req.params.id ?? '').trim().toLowerCase();
+  if (!COIN_ID.test(id)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_COIN_ID', message: 'Coin id may only contain letters, digits, hyphens and underscores.' },
+    });
+  }
+  return cached(`coin:${id}`, cacheLib.DEFAULT_TTL_MS, () => cg.getCoin(id))(req, res, next);
+});
+
+app.get('/api/coin/:id/chart', (req, res, next) => {
+  const id = String(req.params.id ?? '').trim().toLowerCase();
+  if (!COIN_ID.test(id)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_COIN_ID', message: 'Coin id may only contain letters, digits, hyphens and underscores.' },
+    });
+  }
+  return cached(`coin-chart:${id}`, cacheLib.DEFAULT_TTL_MS, () => cg.getCoinChart(id, 7))(req, res, next);
+});
+
+app.get('/api/coins/multi', (req, res, next) => {
+  const raw = String(req.query.ids ?? '').trim().toLowerCase();
+  const ids = raw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30);
+  if (!ids.length || ids.some((id) => !COIN_ID.test(id))) {
+    return res.status(400).json({
+      error: { code: 'INVALID_COIN_ID', message: 'Provide ?ids=<comma-separated CoinGecko coin IDs>.' },
+    });
+  }
+  const normKey = [...new Set(ids)].sort().join(',');
+  return cached(`coins-multi:${normKey}`, cacheLib.DEFAULT_TTL_MS, () => cg.getCoinsMulti(ids))(req, res, next);
+});
 
 app.get('/api/nfts/:id', (req, res, next) => {
   const id = String(req.params.id ?? '').trim();
@@ -463,6 +501,18 @@ if (hasWeb) {
     const hit = cache.get(`portfolio:${address}`, now);
     const pf = hit ? hit.value : await cg.getPortfolio(address).then((d) => { cache.set(`portfolio:${address}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
     res.type('html').send(actions.renderWalletShareHtml(baseHtml, pf, address, requestOrigin(req)));
+  });
+
+  app.get('/share/coin/:id', async (req, res) => {
+    const id = String(req.params.id ?? '').trim().toLowerCase();
+    const baseHtml = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+    if (!COIN_ID.test(id)) {
+      return res.type('html').send(baseHtml);
+    }
+    const now = Date.now();
+    const hit = cache.get(`coin:${id}`, now);
+    const coin = hit ? hit.value : await cg.getCoin(id).then((d) => { cache.set(`coin:${id}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
+    res.type('html').send(actions.renderCoinShareHtml(baseHtml, coin, id, requestOrigin(req)));
   });
 
   app.use(express.static(WEB_DIR, { extensions: ['html'] }));

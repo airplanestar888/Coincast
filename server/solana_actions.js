@@ -34,6 +34,7 @@ function normalizeMint(address) {
 function fmtCompactUsd(n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return '–';
+  if (Math.abs(v) >= 1e12) return `$${(v / 1e12).toFixed(2)}T`;
   if (Math.abs(v) >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
   if (Math.abs(v) >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
   if (Math.abs(v) >= 1e3) return `$${(v / 1e3).toFixed(1)}K`;
@@ -352,6 +353,27 @@ function renderWalletShareHtml(baseHtml, portfolio, address, origin) {
   return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#${address}` });
 }
 
+function renderCoinShareHtml(baseHtml, coin, id, origin) {
+  const sym = coin?.symbol || String(id || 'COIN').toUpperCase();
+  const name = coin?.name || sym;
+  const rankTag = coin?.rank != null ? `#${coin.rank} · ` : '';
+  const title = `${name} (${sym}) — ${rankTag}Global Market | CoinCast`;
+  const chg = Number.isFinite(coin?.change_24h_pct)
+    ? `${coin.change_24h_pct >= 0 ? '+' : ''}${coin.change_24h_pct.toFixed(1)}% (24h)`
+    : null;
+  const desc = coin
+    ? [
+        coin.price_usd != null ? `Price ${fmtCompactUsd(coin.price_usd)}` : null,
+        chg,
+        coin.market_cap_usd != null ? `MCap ${fmtCompactUsd(coin.market_cap_usd)}` : null,
+        coin.volume_24h_usd != null ? `24h Vol ${fmtCompactUsd(coin.volume_24h_usd)}` : null,
+      ].filter(Boolean).join(' · ')
+    : 'Global crypto market stats & 7-day candlestick chart powered by CoinGecko on CoinCast.';
+  const img = coin?.logo && /^https?:\/\//i.test(coin.logo) ? coin.logo : `${origin}/coingecko-logo.png`;
+  const url = `${origin}/share/coin/${encodeURIComponent(id)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#coin:${encodeURIComponent(id)}` });
+}
+
 async function broadcastSignedTransaction(signedTransactionBase64) {
   const txBase64 = String(signedTransactionBase64 || '').trim();
   if (!txBase64 || txBase64.length < 64) {
@@ -398,4 +420,5 @@ module.exports = {
   renderBlinkHtml,
   renderNftShareHtml,
   renderWalletShareHtml,
+  renderCoinShareHtml,
 };

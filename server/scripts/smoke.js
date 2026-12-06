@@ -218,6 +218,32 @@ async function hit(label, path, check, expectedStatus = 200) {
     return null;
   }));
 
+  results.push(await hit('all market global overview', '/api/market/global', (b) => {
+    if (!(b?.overview?.total_market_cap_usd > 0)) return 'overview.total_market_cap_usd missing';
+    if (!Array.isArray(b?.top_coins) || b.top_coins.length < 20) return 'top_coins missing or too short';
+    if (!Array.isArray(b?.gainers) || b.gainers.length === 0) return 'gainers missing';
+    if (!Array.isArray(b?.most_traded) || b.most_traded.length === 0) return 'most_traded missing';
+    const solRow = b.top_coins.find((c) => c.id === 'solana');
+    if (!solRow || !solRow.is_solana_spotlight) return 'solana row missing or not marked is_solana_spotlight';
+    b.sample = { overview: b.overview, top_1: b.top_coins[0]?.id, sol_spotlight: solRow.is_solana_spotlight };
+    return null;
+  }));
+
+  results.push(await hit('global coin detail (bitcoin)', '/api/coin/bitcoin', (b) => {
+    if (b?.id !== 'bitcoin' || !(b?.price_usd > 0) || !(b?.market_cap_usd > 0)) return `invalid bitcoin payload: ${clip(b, 120)}`;
+    b.sample = { id: b.id, rank: b.rank, price_usd: b.price_usd, market_cap_usd: b.market_cap_usd, ath_usd: b.ath_usd };
+    return null;
+  }));
+
+  results.push(await hit('global coin 7d chart (bitcoin)', '/api/coin/bitcoin/chart', (b) => {
+    if (!Array.isArray(b?.candles) || b.candles.length < 2) return 'bitcoin candles missing or too short';
+    for (let i = 1; i < b.candles.length; i++) {
+      if (b.candles[i][0] < b.candles[i - 1][0]) return `bitcoin candles not chronological at ${i}`;
+    }
+    b.sample = { id: b.id, candles: b.candles.length };
+    return null;
+  }));
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);
   process.exit(passed === results.length ? 0 : 1);

@@ -250,6 +250,16 @@ const solMarketChart = ({ days = 365, interval = 'daily' } = {}) =>
 /** Global market data. `data.fear_and_greed_index` is the platform-wide index. */
 const globalMarket = () => cgGet('/global');
 
+const coinById = (id) =>
+  cgGet(`/coins/${encodeURIComponent(id)}`, {
+    localization: 'false',
+    tickers: 'false',
+    market_data: 'true',
+    community_data: 'false',
+    developer_data: 'false',
+    sparkline: 'false',
+  });
+
 /** Official Fear and Greed history: rows of [timestamp_ms, value, sentiment]. */
 const greedChart = (days = 7) => cgGet('/global/fear_and_greed_chart', { days });
 
@@ -472,42 +482,54 @@ async function getPortfolio(address) {
 const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC']);
 const MAX_TOKENS = 25;
 const SOLANA_MINT_MAP_TTL_MS = 6 * 3_600_000;
-let solanaMintMapState = { map: null, expiresAt: 0, pending: null };
+let solanaMintMapState = { map: null, nativeSet: null, expiresAt: 0, pending: null };
 
-async function getSolanaMintMap() {
+async function getSolanaPlatformData() {
   const now = Date.now();
   if (solanaMintMapState.map && now < solanaMintMapState.expiresAt) {
-    return solanaMintMapState.map;
+    return { map: solanaMintMapState.map, nativeSet: solanaMintMapState.nativeSet };
   }
   if (solanaMintMapState.pending) return solanaMintMapState.pending;
+
+  const fallbackMap = () => new Map([
+    ['solana', 'So11111111111111111111111111111111111111112'],
+    ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
+  ]);
+  const fallbackNative = () => new Set(['solana', 'wrapped-solana']);
 
   solanaMintMapState.pending = (async () => {
     try {
       const list = await coinsListWithPlatform();
-      const map = new Map([
-        ['solana', 'So11111111111111111111111111111111111111112'],
-        ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
-      ]);
+      const map = fallbackMap();
+      const nativeSet = fallbackNative();
       if (Array.isArray(list)) {
         for (const item of list) {
-          const mint = item?.platforms?.solana;
+          const platforms = item?.platforms;
+          const mint = platforms?.solana;
           if (item?.id && typeof mint === 'string' && mint.trim()) {
             map.set(item.id, mint.trim());
+            const keys = Object.keys(platforms).filter((k) => k && typeof platforms[k] === 'string' && platforms[k].trim());
+            if (keys[0] === 'solana') nativeSet.add(item.id);
           }
         }
       }
-      solanaMintMapState = { map, expiresAt: Date.now() + SOLANA_MINT_MAP_TTL_MS, pending: null };
-      return map;
+      solanaMintMapState = { map, nativeSet, expiresAt: Date.now() + SOLANA_MINT_MAP_TTL_MS, pending: null };
+      return { map, nativeSet };
     } catch {
       solanaMintMapState.pending = null;
-      return solanaMintMapState.map || new Map([
-        ['solana', 'So11111111111111111111111111111111111111112'],
-        ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
-      ]);
+      return {
+        map: solanaMintMapState.map || fallbackMap(),
+        nativeSet: solanaMintMapState.nativeSet || fallbackNative(),
+      };
     }
   })();
 
   return solanaMintMapState.pending;
+}
+
+async function getSolanaMintMap() {
+  const { map } = await getSolanaPlatformData();
+  return map;
 }
 
 async function getVolume() {
@@ -582,6 +604,173 @@ async function getVolume() {
     tokens,
     note: 'The solana-ecosystem category includes assets merely listed on Solana (USDT, USDC, LINK); native_volume_24h_usd excludes stablecoins while total_volume_24h_usd matches CoinGecko.',
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/market/global + GET /api/coin/:id (+ chart & multi)        */
+/* ------------------------------------------------------------------ */
+
+const GLOBAL_MARKET_FETCH = 150;
+const GLOBAL_TOP_COINS = 50;
+const GLOBAL_GAINERS_LIMIT = 25;
+const GLOBAL_VOLUME_LIMIT = 25;
+
+function shapeGlobalMarketCoin(coin, mintMap, nativeSet) {
+  const sym = String(coin.symbol ?? '').toUpperCase();
+  const solMint = mintMap.get(coin.id) ?? null;
+  const isSolSpotlight = nativeSet.has(coin.id);
+  return {
+    id: coin.id,
+    symbol: sym,
+    name: coin.name ?? sym,
+    image: coin.image ?? null,
+    rank: num(coin.market_cap_rank),
+    price_usd: num(coin.current_price),
+    market_cap_usd: num(coin.market_cap),
+    fdv_usd: num(coin.fully_diluted_valuation),
+    volume_24h_usd: num(coin.total_volume),
+    high_24h_usd: num(coin.high_24h),
+    low_24h_usd: num(coin.low_24h),
+    ath_usd: num(coin.ath),
+    ath_change_pct: num(coin.ath_change_percentage),
+    change_1h_pct: num(coin.price_change_percentage_1h_in_currency),
+    change_24h_pct: num(coin.price_change_percentage_24h_in_currency),
+    change_7d_pct: num(coin.price_change_percentage_7d_in_currency),
+    solana_address: solMint,
+    is_solana_spotlight: isSolSpotlight,
+  };
+}
+
+async function getGlobalMarket() {
+  const [globalRes, markets, platformData] = await Promise.all([
+    globalMarket(),
+    coinMarkets({ order: 'market_cap_desc', perPage: GLOBAL_MARKET_FETCH, page: 1 }),
+    getSolanaPlatformData(),
+  ]);
+
+  if (!Array.isArray(markets)) throw new UpstreamError('Unexpected /coins/markets payload');
+  const gData = globalRes?.data ?? {};
+  const { map: mintMap, nativeSet } = platformData;
+
+  const shaped = markets.map((c) => shapeGlobalMarketCoin(c, mintMap, nativeSet));
+  const topCoins = shaped.slice(0, GLOBAL_TOP_COINS);
+  const gainers = [...shaped]
+    .filter((c) => !STABLECOINS.has(c.symbol) && c.change_24h_pct !== null)
+    .sort((a, b) => (b.change_24h_pct ?? -Infinity) - (a.change_24h_pct ?? -Infinity))
+    .slice(0, GLOBAL_GAINERS_LIMIT);
+  const mostTraded = [...shaped]
+    .filter((c) => (c.volume_24h_usd ?? 0) > 0)
+    .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+    .slice(0, GLOBAL_VOLUME_LIMIT);
+
+  return {
+    overview: {
+      total_market_cap_usd: num(gData.total_market_cap?.usd),
+      total_volume_24h_usd: num(gData.total_volume?.usd),
+      market_cap_change_24h_pct: num(gData.market_cap_change_percentage_24h_usd),
+      btc_dominance_pct: round(num(gData.market_cap_percentage?.btc), 2),
+      eth_dominance_pct: round(num(gData.market_cap_percentage?.eth), 2),
+      sol_dominance_pct: round(num(gData.market_cap_percentage?.sol), 2),
+      active_cryptocurrencies: num(gData.active_cryptocurrencies),
+      markets: num(gData.markets),
+    },
+    top_coins: topCoins,
+    gainers,
+    most_traded: mostTraded,
+    updated_at: new Date().toISOString(),
+    note: 'Global cryptocurrency market overview powered by CoinGecko API. Solana-native assets remain highlighted for instant on-chain inspection.',
+  };
+}
+
+function pickPrimaryCategory(categories) {
+  if (!Array.isArray(categories)) return null;
+  const ignore = /holdings|portfolio|alleged|ftx|alameda|multicoin|pantera|coinbase ventures|binance labs|index/i;
+  return categories.find((c) => typeof c === 'string' && c.trim() && !ignore.test(c)) ?? categories[0] ?? null;
+}
+
+async function getCoin(id) {
+  const [coin, platformData] = await Promise.all([
+    coinById(id),
+    getSolanaPlatformData(),
+  ]);
+  if (!coin || typeof coin !== 'object' || !coin.id) {
+    throw new UpstreamError(`Coin ${id} not found`, 404);
+  }
+  const market = coin.market_data ?? {};
+  const homepage = Array.isArray(coin.links?.homepage)
+    ? coin.links.homepage.find((u) => typeof u === 'string' && u.trim()) ?? null
+    : null;
+  const explorer = Array.isArray(coin.links?.blockchain_site)
+    ? coin.links.blockchain_site.find((u) => typeof u === 'string' && u.trim()) ?? null
+    : null;
+  const twitterHandle = typeof coin.links?.twitter_screen_name === 'string' && coin.links.twitter_screen_name.trim()
+    ? coin.links.twitter_screen_name.trim()
+    : null;
+  const rawSolMint = typeof coin.platforms?.solana === 'string' && coin.platforms.solana.trim()
+    ? coin.platforms.solana.trim()
+    : (platformData.map.get(coin.id) ?? null);
+  const isSolanaSpotlight =
+    coin.id === 'solana' ||
+    coin.id === 'wrapped-solana' ||
+    coin.asset_platform_id === 'solana' ||
+    platformData.nativeSet.has(coin.id);
+
+  return {
+    id: coin.id,
+    name: coin.name ?? coin.id,
+    symbol: coin.symbol ? String(coin.symbol).toUpperCase() : null,
+    logo: coin.image?.large ?? coin.image?.small ?? null,
+    rank: num(coin.market_cap_rank),
+    category: pickPrimaryCategory(coin.categories),
+    asset_platform_id: coin.asset_platform_id ?? null,
+    solana_address: rawSolMint,
+    is_solana_spotlight: isSolanaSpotlight,
+    price_usd: num(market.current_price?.usd),
+    change_24h_pct: num(market.price_change_percentage_24h),
+    change_7d_pct: num(market.price_change_percentage_7d),
+    market_cap_usd: num(market.market_cap?.usd),
+    fdv_usd: num(market.fully_diluted_valuation?.usd),
+    volume_24h_usd: num(market.total_volume?.usd),
+    high_24h_usd: num(market.high_24h?.usd),
+    low_24h_usd: num(market.low_24h?.usd),
+    ath_usd: num(market.ath?.usd),
+    ath_change_pct: num(market.ath_change_percentage?.usd),
+    circulating_supply: num(market.circulating_supply),
+    total_supply: num(market.total_supply),
+    max_supply: num(market.max_supply),
+    links: {
+      website: homepage,
+      twitter: twitterHandle ? `https://x.com/${twitterHandle}` : null,
+      explorer,
+      coingecko: `https://www.coingecko.com/en/coins/${encodeURIComponent(coin.id)}`,
+    },
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function getCoinChart(id, days = 7) {
+  const rows = await coinOhlc(id, days);
+  const candles = sortOhlcAsc(rows);
+  return {
+    id,
+    days,
+    source: 'coingecko_ohlc',
+    candles,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function getCoinsMulti(ids) {
+  const cleanIds = [...new Set(ids.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))].slice(0, 30);
+  if (!cleanIds.length) return { count: 0, coins: [] };
+  const [markets, platformData] = await Promise.all([
+    coinMarkets({ ids: cleanIds.join(','), perPage: cleanIds.length, page: 1 }),
+    getSolanaPlatformData(),
+  ]);
+  const coins = (Array.isArray(markets) ? markets : []).map((c) =>
+    shapeGlobalMarketCoin(c, platformData.map, platformData.nativeSet),
+  );
+  return { count: coins.length, coins };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1464,6 +1653,10 @@ module.exports = {
   UpstreamError,
   getPortfolio,
   getVolume,
+  getGlobalMarket,
+  getCoin,
+  getCoinChart,
+  getCoinsMulti,
   getGems,
   getNfts,
   getTrends,

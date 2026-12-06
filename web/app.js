@@ -110,6 +110,7 @@ const dash = (v, fallback = "–") =>
 function fmtUsd(v) {
   if (v == null || Number.isNaN(v)) return "–";
   const a = Math.abs(v);
+  if (a >= 1e12) return "$" + numID(v / 1e12, 2, 2) + "T";
   if (a >= 1e9) return "$" + numID(v / 1e9, 2, 2) + "B";
   if (a >= 1e6) return "$" + numID(v / 1e6, 2, 2) + "M";
   if (a >= 10e3) return "$" + numID(v / 1e3, 1, 1) + "K";
@@ -120,6 +121,8 @@ function fmtUsd(v) {
 function fmtCompact(v) {
   if (v == null || Number.isNaN(v)) return "–";
   const a = Math.abs(v);
+  if (a >= 1e12) return numID(v / 1e12, 2, 2) + "T";
+  if (a >= 1e9) return numID(v / 1e9, 2, 2) + "B";
   if (a >= 1e6) return numID(v / 1e6, 2, 2) + "M";
   if (a >= 10e3) return numID(v / 1e3, 1, 1) + "K";
   return numID(Math.round(v), 0, 0);
@@ -804,18 +807,24 @@ function weatherHeroHtml(d) {
 }
 
 const NFT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,119}$/;
+const COIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 const watchMetaRegistry = Object.create(null);
 
 function watchItemKey(item) {
   if (!item) return "";
-  return item.kind === "nft" && NFT_ID_RE.test(item.id || "")
-    ? "nft:" + item.id
-    : (SOLANA_ADDR_RE.test(item.address || "") ? item.address : "");
+  if (item.kind === "nft" && NFT_ID_RE.test(item.id || "")) return "nft:" + item.id;
+  if (item.kind === "coin" && COIN_ID_RE.test(item.id || "")) return "coin:" + item.id.toLowerCase();
+  return SOLANA_ADDR_RE.test(item.address || "") ? item.address : "";
 }
 
 function normalizeWatchItem(raw, sym, name, logo) {
   if (!raw) return null;
   if (typeof raw === "string") {
+    if (raw.startsWith("coin:")) {
+      const cid = raw.slice(5).toLowerCase();
+      if (!COIN_ID_RE.test(cid)) return null;
+      return { kind: "coin", id: cid, symbol: sym || cid.toUpperCase(), name: name || cid, logo: logo || null };
+    }
     if (!SOLANA_ADDR_RE.test(raw)) return null;
     return {
       kind: "token",
@@ -836,6 +845,21 @@ function normalizeWatchItem(raw, sym, name, logo) {
       floor_price_usd: raw.floor_price_usd ?? null,
       volume_24h_usd: raw.volume_24h_usd ?? null,
       volume_change_24h_pct: raw.volume_change_24h_pct ?? null,
+      market_cap_usd: raw.market_cap_usd ?? null,
+    };
+  }
+  if (raw.kind === "coin") {
+    const cid = String(raw.id || "").trim().toLowerCase();
+    if (!COIN_ID_RE.test(cid)) return null;
+    return {
+      kind: "coin",
+      id: cid,
+      name: raw.name && raw.name !== "–" ? raw.name : raw.symbol || cid,
+      symbol: raw.symbol && raw.symbol !== "–" ? String(raw.symbol).toUpperCase() : cid.toUpperCase(),
+      logo: raw.logo || raw.image || null,
+      rank: raw.rank ?? null,
+      price_usd: raw.price_usd ?? null,
+      change_24h_pct: raw.change_24h_pct ?? null,
       market_cap_usd: raw.market_cap_usd ?? null,
     };
   }
@@ -941,6 +965,25 @@ function watchlistRowsHtml(items, liveByKey = {}) {
         watchHtml: rowWatchBtn({ ...live, kind: "nft", id: item.id, logo: img }),
       });
     }
+    if (item.kind === "coin") {
+      const sym = dash(live.symbol || item.symbol, "–");
+      const nm = esc(dash(live.name || item.name, "–"));
+      const img = live.image || live.logo || item.logo;
+      const rnk = live.rank ?? item.rank;
+      const leftParts = [
+        rnk != null ? '<span class="mval">#' + rnk + "</span>" : "",
+        "<span>Global Market</span>",
+      ];
+      return rowCardHtml({
+        attr: ' data-global-coin="' + esc(item.id) + '"',
+        title: "Inspect global coin market overview & 7d chart",
+        avatar: avatarHtml(img, sym),
+        titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+        subHtml: metaLineHtml(leftParts),
+        numHtml: numInlineHtml(live.price_usd != null ? fmtPrice(live.price_usd) : "View", live.change_24h_pct),
+        watchHtml: rowWatchBtn({ ...live, kind: "coin", id: item.id, logo: img }),
+      });
+    }
     const sym = dash(live.symbol || item.symbol, "–");
     const nm = esc(dash(live.name || item.name, "–"));
     const img = live.image || item.logo;
@@ -1017,7 +1060,9 @@ function buildWatchlistShareData(items, liveByKey = {}) {
   const singleUrl = items.length === 1
     ? (first.kind === "nft"
       ? originUrl + "/share/nft/" + encodeURIComponent(first.id)
-      : originUrl + "/blink/" + first.address)
+      : first.kind === "coin"
+        ? originUrl + "/share/coin/" + encodeURIComponent(first.id)
+        : originUrl + "/blink/" + first.address)
     : originUrl;
   const lines = items.slice(0, 8).map((item) => {
     const key = watchItemKey(item);
@@ -1043,15 +1088,16 @@ function evaluateWatchAlerts(items, liveByKey) {
   const prefs = getWatchAlertPrefs();
   for (const item of items) {
     if (item.kind === "nft") continue;
-    const live = liveByKey[item.address];
+    const alertKey = item.kind === "coin" ? "coin:" + item.id : item.address;
+    const live = liveByKey[alertKey];
     if (!live || live.price_usd == null) continue;
-    const prev = watchAlertBaseline[item.address];
+    const prev = watchAlertBaseline[alertKey];
     if (!prev) {
-      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
       continue;
     }
     if (!prefs.enabled) {
-      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
       continue;
     }
     const pctMove = prev.price > 0 ? ((live.price_usd - prev.price) / prev.price) * 100 : 0;
@@ -1065,7 +1111,7 @@ function evaluateWatchAlerts(items, liveByKey) {
       alertMsg = (live.symbol || item.symbol) + " pool liquidity dropped " + liqDrop.toFixed(1) + "% (" + fmtUsd(live.reserve_in_usd) + ")";
     }
     if (alertMsg) {
-      watchAlertBaseline[item.address] = { price: live.price_usd, liq: live.reserve_in_usd };
+      watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
       toast("Alert: " + alertMsg);
       if ("Notification" in window && Notification.permission === "granted") {
         try { new Notification("CoinCast Watchlist Alert", { body: alertMsg, icon: "/coingecko-logo.png" }); } catch { /* ignore */ }
@@ -1127,16 +1173,23 @@ async function refreshWatchlistBox(backgroundOnly = false) {
     return;
   }
   if (box) box.innerHTML = watchlistRowsHtml(items);
-  const addrs = items.filter((x) => x.kind !== "nft").map((x) => x.address).slice(0, 30);
+  const addrs = items.filter((x) => x.kind === "token" || (!x.kind && x.address)).map((x) => x.address).slice(0, 30);
+  const coinIds = items.filter((x) => x.kind === "coin").map((x) => x.id).slice(0, 30);
   const hasNfts = items.some((x) => x.kind === "nft");
-  const [multi, nftsLive] = await Promise.all([
+  const [multi, coinsLive, nftsLive] = await Promise.all([
     addrs.length ? fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000) : null,
+    coinIds.length ? fetchApi("/api/coins/multi?ids=" + encodeURIComponent(coinIds.join(",")), 15000) : null,
     hasNfts ? ep("nfts", "/api/nfts", 15000) : null,
   ]);
   const liveByKey = {};
   if (multi && Array.isArray(multi.tokens)) {
     for (const t of multi.tokens) {
       if (t.address) liveByKey[t.address] = t;
+    }
+  }
+  if (coinsLive && Array.isArray(coinsLive.coins)) {
+    for (const c of coinsLive.coins) {
+      if (c.id) liveByKey["coin:" + c.id.toLowerCase()] = c;
     }
   }
   if (nftsLive && Array.isArray(nftsLive.collections)) {
@@ -1214,11 +1267,44 @@ async function loadHome() {
   scheduleCardDepth();
 }
 
-/* ---------------- MARKET ---------------- */
+/* ---------------- MARKET (Solana Spotlight ↔ All Market) ---------------- */
 
 const INITIAL_MARKET_ITEMS = 10;
-const marketExpanded = { volume: false, gems: false, nfts: false };
+const marketExpanded = {
+  volume: false,
+  gems: false,
+  nfts: false,
+  globalTop: false,
+  globalGainers: false,
+  globalVolume: false,
+};
 let lastMarketState = null;
+let lastGlobalMarketState = null;
+
+function marketScopeBarHtml(scope) {
+  const isSol = scope !== "global";
+  return (
+    '<div class="market-scope-bar span-12">' +
+      '<div class="scope-switch" role="tablist" aria-label="Select market scope">' +
+        '<button type="button" role="tab" class="scope-btn' + (isSol ? " is-active" : "") + '" data-market-scope="solana" aria-selected="' + (isSol ? "true" : "false") + '">' +
+          '<span class="scope-sol-ico" aria-hidden="true">' + solSvgHtml("solsw", ["#9945FF", "#19FB9B", "#00D1FF"]) + "</span>" +
+          '<span>Solana</span>' +
+          '<span class="scope-pill is-sol">Spotlight</span>' +
+        "</button>" +
+        '<button type="button" role="tab" class="scope-btn' + (!isSol ? " is-active" : "") + '" data-market-scope="global" aria-selected="' + (!isSol ? "true" : "false") + '">' +
+          svgIcon("globe", "sm") +
+          '<span>All Market</span>' +
+          '<span class="scope-pill">Global</span>' +
+        "</button>" +
+      "</div>" +
+      '<span class="scope-caption">' +
+        (isSol
+          ? "Solana DEX volume, fresh pools &amp; NFT momentum"
+          : "Global crypto market · Solana assets highlighted") +
+      "</span>" +
+    "</div>"
+  );
+}
 
 function marketMoreBtn(key, total) {
   if (total <= INITIAL_MARKET_ITEMS) return "";
@@ -1227,6 +1313,62 @@ function marketMoreBtn(key, total) {
   return '<button type="button" class="btn ghost sm market-more" data-market-more="' + key + '">' +
     (expanded ? "Show less" : "Show all " + total + " (+" + extra + " more)") +
   "</button>";
+}
+
+function solInlineTagHtml(uid) {
+  return '<span class="sol-inline-tag">' + solSvgHtml("solt-" + uid, ["#9945FF", "#14F195", "#00D1FF"]) + "Solana</span>";
+}
+
+function globalCoinRow(c, { mode = "mcap", maxVol = 1, idx = 0 } = {}) {
+  const sym = dash(c.symbol, "–");
+  const isNativeSpl = Boolean(c.is_solana_spotlight && c.solana_address && c.id !== "solana");
+  const clickAttr = isNativeSpl
+    ? ' data-gem-addr="' + esc(c.solana_address) + '"'
+    : ' data-global-coin="' + esc(c.id || "") + '"';
+  const rowTitle = isNativeSpl
+    ? "Inspect Solana token safety, Swap & Blink"
+    : "Inspect global market overview & 7d chart";
+
+  const leftParts = [];
+  if (c.rank != null) leftParts.push('<span class="mval">#' + c.rank + "</span>");
+  if (mode === "mcap") {
+    if (c.market_cap_usd != null) leftParts.push("<span>MCap " + fmtUsd(c.market_cap_usd) + "</span>");
+  } else {
+    if (c.volume_24h_usd != null) leftParts.push("<span>Vol " + fmtUsd(c.volume_24h_usd) + "</span>");
+  }
+  if (!c.is_solana_spotlight && STABLE_SYMS.has(String(sym).toUpperCase()) && mode === "volume") {
+    leftParts.push("<span>Stablecoin</span>");
+  }
+
+  const badge = c.is_solana_spotlight ? solInlineTagHtml(mode + "-" + idx + "-" + esc(c.id)) : "";
+  const vbar = mode === "volume"
+    ? '<div class="vbar"><i data-w="' + Math.max(4, Math.round(((c.volume_24h_usd || 0) / maxVol) * 100)) + '"></i></div>'
+    : "";
+
+  const watchArg = isNativeSpl
+    ? rowWatchBtn(c.solana_address, c.symbol, c.name, c.image)
+    : rowWatchBtn({
+        kind: "coin",
+        id: c.id,
+        name: c.name,
+        symbol: c.symbol,
+        logo: c.image,
+        rank: c.rank,
+        price_usd: c.price_usd,
+        change_24h_pct: c.change_24h_pct,
+        market_cap_usd: c.market_cap_usd,
+      });
+
+  return rowCardHtml({
+    cls: "tap",
+    attr: clickAttr,
+    title: rowTitle,
+    avatar: avatarHtml(c.image, sym),
+    titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: metaLineHtml(leftParts, badge) + vbar,
+    numHtml: numInlineHtml(fmtPrice(c.price_usd), c.change_24h_pct),
+    watchHtml: watchArg,
+  });
 }
 
 function renderMarketCards(v, gemsAll, nftsAll) {
@@ -1239,6 +1381,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
   const nftsShown = marketExpanded.nfts ? nftsAll : nftsAll.slice(0, INITIAL_MARKET_ITEMS);
 
   root.innerHTML =
+    marketScopeBarHtml("solana") +
     '<section class="card card-hero card-solana span-12">' +
       solWatermarkHtml("mkt") +
       '<div class="card-head"><h2>' + solMarkHtml("mkt") + 'Solana Volume</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
@@ -1281,8 +1424,91 @@ function renderMarketCards(v, gemsAll, nftsAll) {
   scheduleCardDepth();
 }
 
+function renderGlobalMarketCards(gm) {
+  const root = $("#market-root");
+  if (!root || !gm) return;
+  const ov = gm.overview || {};
+  const topAll = Array.isArray(gm.top_coins) ? gm.top_coins : [];
+  const gainAll = Array.isArray(gm.gainers) ? gm.gainers : [];
+  const volAll = Array.isArray(gm.most_traded) ? gm.most_traded : [];
+  const maxVol = Math.max(1, ...volAll.map((c) => c.volume_24h_usd || 0));
+
+  const topShown = marketExpanded.globalTop ? topAll : topAll.slice(0, INITIAL_MARKET_ITEMS);
+  const gainShown = marketExpanded.globalGainers ? gainAll : gainAll.slice(0, INITIAL_MARKET_ITEMS);
+  const volShown = marketExpanded.globalVolume ? volAll : volAll.slice(0, INITIAL_MARKET_ITEMS);
+
+  root.innerHTML =
+    marketScopeBarHtml("global") +
+    '<section class="card card-hero card-coingecko span-12">' +
+      cgWatermarkHtml() +
+      '<div class="card-head"><h2>' + cgMarkHtml() + 'Global Crypto Market</h2><span class="head-badge">' + svgIcon("globe", "sm") + "All Networks · 24h</span></div>" +
+      '<div class="big" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">' +
+        '<span>' + fmtUsd(ov.total_market_cap_usd) + "</span>" +
+        (ov.market_cap_change_24h_pct != null ? chip(ov.market_cap_change_24h_pct) : "") +
+      "</div>" +
+      '<div class="pulse-split" style="margin-top:8px">' +
+        '<div class="pulse-box"><div class="pulse-l">' + svgIcon("activity", "sm") + '24h Global Volume</div><div class="pulse-v">' + fmtUsd(ov.total_volume_24h_usd) + "</div></div>" +
+        '<div class="pulse-box"><div class="pulse-l">' + svgIcon("layers", "sm") + 'Dominance</div><div class="pulse-v">' +
+          '<span>BTC ' + (ov.btc_dominance_pct != null ? numID(ov.btc_dominance_pct, 1, 1) + "%" : "–") + "</span>" +
+          (ov.sol_dominance_pct != null ? '<span class="mpill sol-spot">SOL ' + numID(ov.sol_dominance_pct, 1, 1) + "%</span>" : "") +
+        "</div></div>" +
+      "</div>" +
+      '<div class="mpills" style="margin-top:10px">' +
+        (ov.eth_dominance_pct != null ? '<span class="mpill">ETH Dom: ' + numID(ov.eth_dominance_pct, 1, 1) + "%</span>" : "") +
+        (ov.active_cryptocurrencies != null ? '<span class="mpill">' + numID(ov.active_cryptocurrencies, 0, 0) + " active coins</span>" : "") +
+        (ov.markets != null ? '<span class="mpill">' + numID(ov.markets, 0, 0) + " exchanges</span>" : "") +
+      "</div>" +
+      (gm.note ? '<p class="fine">' + esc(gm.note) + "</p>" : "") +
+    "</section>" +
+
+    (topAll.length
+      ? '<section class="card span-6">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("globe", "blue") + 'Top Global Coins</h2><span class="head-badge">By MCap · top ' + topShown.length + (topAll.length > topShown.length ? "/" + topAll.length : "") + "</span></div>" +
+        '<p class="desc">Largest cryptocurrencies across all networks. Solana ecosystem coins carry a Solana badge.</p>' +
+        '<div class="rows">' + topShown.map((c, idx) => globalCoinRow(c, { mode: "mcap", idx })).join("") + "</div>" +
+        marketMoreBtn("globalTop", topAll.length) +
+      "</section>"
+      : "") +
+
+    (gainAll.length
+      ? '<section class="card span-6">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Global Gainers</h2><span class="head-badge">24h · Top 150 MCap</span></div>' +
+        '<p class="desc">Strongest 24h percentage movers among liquid global market-cap leaders.</p>' +
+        '<div class="rows">' + gainShown.map((c, idx) => globalCoinRow(c, { mode: "gainer", idx })).join("") + "</div>" +
+        marketMoreBtn("globalGainers", gainAll.length) +
+      "</section>"
+      : "") +
+
+    (volAll.length
+      ? '<section class="card span-12">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("activity", "indigo") + 'Global Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
+        '<p class="desc">Highest 24h trading volume across global exchanges and networks.</p>' +
+        '<div class="rows">' + volShown.map((c, idx) => globalCoinRow(c, { mode: "volume", maxVol, idx })).join("") + "</div>" +
+        marketMoreBtn("globalVolume", volAll.length) +
+      "</section>"
+      : "");
+
+  animateBars(root);
+  scheduleCardDepth();
+}
+
 async function loadMarket() {
-  placeholderIfEmpty($("#market-root"), 4);
+  const root = $("#market-root");
+  if (state.marketScope === "global") {
+    if (!lastGlobalMarketState) placeholderIfEmpty(root, 4);
+    const gm = await ep("globalMarket", "/api/market/global", 20000);
+    if (!gm) {
+      root.innerHTML = marketScopeBarHtml("global") + viewErrorHtml(
+        "Global market data is not available right now — check that the backend server is running.",
+      );
+      return;
+    }
+    lastGlobalMarketState = gm;
+    renderGlobalMarketCards(gm);
+    return;
+  }
+
+  if (!lastMarketState) placeholderIfEmpty(root, 4);
   const [v, g, n] = await Promise.all([
     ep("volume", "/api/volume", 15000),
     ep("gems", "/api/gems", 25000),
@@ -1290,7 +1516,7 @@ async function loadMarket() {
   ]);
 
   if (!v) {
-    $("#market-root").innerHTML = viewErrorHtml(
+    root.innerHTML = marketScopeBarHtml("solana") + viewErrorHtml(
       "Market data is not available right now — check that the backend server is running.",
     );
     return;
@@ -2606,6 +2832,137 @@ async function openTokenDetail(addr) {
   }
 }
 
+function coinDetailHtml(d) {
+  const cid = String(d.id || "").toLowerCase();
+  activeTokenData = {
+    kind: "coin",
+    id: cid,
+    name: d.name,
+    symbol: d.symbol || cid.toUpperCase(),
+    logo: d.logo,
+    rank: d.rank,
+    price_usd: d.price_usd,
+    change_24h_pct: d.change_24h_pct,
+    market_cap_usd: d.market_cap_usd,
+  };
+  const watched = isWatchlisted("coin:" + cid);
+  const name = esc(dash(d.name, "–"));
+  const sym = esc(dash(d.symbol, "–"));
+  const links = d.links || {};
+  const shareUrl = location.origin + "/share/coin/" + encodeURIComponent(cid);
+  const shareTitle = (d.name || sym) + " (" + sym + ") · CoinCast";
+  const shareText = (d.name || sym) + " (" + sym + ")" +
+    (d.rank != null ? " #" + d.rank : "") +
+    (d.price_usd != null ? " · " + fmtPrice(d.price_usd) : "") +
+    (d.market_cap_usd != null ? " · MCap " + fmtUsd(d.market_cap_usd) : "") +
+    " on CoinCast";
+
+  const pills = [
+    d.rank != null ? '<span class="mpill">#' + d.rank + " Global</span>" : "",
+    d.category ? '<span class="mpill">' + esc(d.category) + "</span>" : "",
+    d.is_solana_spotlight
+      ? '<span class="mpill sol-spot">' + solSvgHtml("soldl", ["#9945FF", "#14F195", "#00D1FF"]) + "Solana Spotlight</span>"
+      : '<span class="mpill">' + svgIcon("globe", "sm") + "Global Market</span>",
+  ].filter(Boolean).join("");
+
+  let rangeBar = "";
+  if (d.low_24h_usd != null && d.high_24h_usd != null && d.high_24h_usd > d.low_24h_usd && d.price_usd != null) {
+    const pos = Math.max(3, Math.min(97, ((d.price_usd - d.low_24h_usd) / (d.high_24h_usd - d.low_24h_usd)) * 100));
+    rangeBar =
+      '<div class="range-box">' +
+        '<div class="range-top">' +
+          "<span>24h Low: " + fmtPrice(d.low_24h_usd) + "</span>" +
+          "<span>24h High: " + fmtPrice(d.high_24h_usd) + "</span>" +
+        "</div>" +
+        '<div class="range-track"><i class="range-dot" style="left:' + pos.toFixed(1) + '%"></i></div>' +
+      "</div>";
+  }
+
+  const athValue = d.ath_usd != null
+    ? fmtPrice(d.ath_usd) + (d.ath_change_pct != null ? "<small>(" + chipText(d.ath_change_pct) + ")</small>" : "")
+    : null;
+  const supplyVal = d.circulating_supply != null
+    ? fmtCompact(d.circulating_supply) + " " + sym + (d.max_supply != null ? "<small>/ " + fmtCompact(d.max_supply) + "</small>" : "")
+    : null;
+
+  const canInspectSolSpl = Boolean(d.solana_address && cid !== "solana" && cid !== "wrapped-solana");
+  const linkBtn = (href, icon, txt) =>
+    href ? '<a class="dl-link" href="' + esc(href) + '" target="_blank" rel="noopener">' + svgIcon(icon, "sm") + txt + "</a>" : "";
+
+  return (
+    '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
+    '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
+      '<div class="dl-name"><div class="mpills">' + pills + "</div></div></div>" +
+    '<div class="sheet-actions">' +
+      (canInspectSolSpl
+        ? '<button type="button" class="btn sm" data-gem-addr="' + esc(d.solana_address) + '">' + svgIcon("swap", "sm") + "Solana SPL &amp; Swap</button>"
+        : "") +
+      '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
+        svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
+      "</button>" +
+      '<button type="button" id="coin-share-btn" class="btn ghost sm" data-share-url="' + esc(shareUrl) + '" data-share-title="' + esc(shareTitle) + '" data-share-text="' + esc(shareText) + '" data-share-msg="Coin link copied — paste anywhere to share">' +
+        svgIcon("share", "sm") + "Share Link" +
+      "</button>" +
+    "</div>" +
+    rangeBar +
+    '<div class="dl-grid">' +
+      statTile("Price", fmtPrice(d.price_usd)) +
+      statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
+      statTile("7d Change", d.change_7d_pct != null ? chip(d.change_7d_pct) : null) +
+      statTile("Market Cap", fmtUsd(d.market_cap_usd), "layers") +
+      statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
+      statTile("Full value (FDV)", fmtUsd(d.fdv_usd)) +
+      statTile("All-Time High", athValue) +
+      statTile("Circulating Supply", supplyVal) +
+    "</div>" +
+    '<div class="dl-links">' +
+      '<button type="button" class="dl-link" data-copy-addr="' + esc(shareUrl) + '" data-copy-msg="Share link copied">' + svgIcon("copy", "sm") + "Copy Link</button>" +
+      linkBtn(links.coingecko, "external", "CoinGecko") +
+      linkBtn(links.website, "globe", "Website") +
+      linkBtn(links.twitter, "xLogo", "X") +
+      linkBtn(links.explorer, "external", "Explorer") +
+    "</div>" +
+    '<p class="fine">CoinGecko ID: ' + esc(cid) + " · Global market data by CoinGecko API</p>"
+  );
+}
+
+async function openCoinDetail(id) {
+  const cid = String(id || "").trim().toLowerCase();
+  if (!COIN_ID_RE.test(cid)) return;
+  $("#sheet-body").innerHTML = sheetSkel("Market Overview");
+  openSheet();
+  const live = await fetchApi("/api/coin/" + encodeURIComponent(cid), 20000);
+  if (!sheetOpen) return;
+  if (!live) {
+    $("#sheet-body").innerHTML = sheetErrorHtml("Market Overview");
+    const retry = $("#sheet-retry");
+    if (retry) retry.addEventListener("click", () => openCoinDetail(cid));
+    return;
+  }
+  $("#sheet-body").innerHTML = coinDetailHtml(live);
+
+  const chartLive = await fetchApi("/api/coin/" + encodeURIComponent(cid) + "/chart", 15000);
+  if (sheetOpen && chartLive && Array.isArray(chartLive.candles) && chartLive.candles.length) {
+    const pts = chartLive.candles
+      .map((c) => ({ t: c[0] < 1e12 ? c[0] * 1000 : c[0], o: c[1], h: c[2], l: c[3], c: c[4] }))
+      .sort((a, b) => a.t - b.t);
+    const low = Math.min(...pts.map((p) => p.l));
+    const high = Math.max(...pts.map((p) => p.h));
+    const first = pts[0].o;
+    const last = pts[pts.length - 1].c;
+    const pct = first ? ((last - first) / first) * 100 : null;
+
+    const sec = document.createElement("div");
+    sec.className = "dl-sec";
+    sec.innerHTML =
+      '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days (CoinGecko OHLC)</div>" +
+      '<div class="chart-wrap mini"><canvas id="coin-chart-canvas"></canvas></div>' +
+      '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
+    $("#sheet-body").appendChild(sec);
+    requestAnimationFrame(() => drawCandles($("#coin-chart-canvas"), pts, { height: 145, padR: 50, showTime: true }));
+  }
+}
+
 async function openNftDetail(id) {
   $("#sheet-body").innerHTML = sheetSkel("Collection Details");
   openSheet();
@@ -2622,7 +2979,7 @@ async function openNftDetail(id) {
 
 /* ---------------- Navigation & Events ---------------- */
 
-const state = { tab: "home", wallet: null, chartSymbol: "SOL" };
+const state = { tab: "home", wallet: null, chartSymbol: "SOL", marketScope: "solana" };
 const LOADERS = {
   home: loadHome,
   market: loadMarket,
@@ -2754,12 +3111,26 @@ function bindEvents() {
       return;
     }
 
+    const scopeBtn = e.target.closest("[data-market-scope]");
+    if (scopeBtn) {
+      const nextScope = scopeBtn.dataset.marketScope === "global" ? "global" : "solana";
+      if (state.marketScope !== nextScope) {
+        state.marketScope = nextScope;
+        loadMarket();
+      }
+      return;
+    }
+
     const moreBtn = e.target.closest("[data-market-more]");
     if (moreBtn) {
       const key = moreBtn.dataset.marketMore;
-      if (key && key in marketExpanded && lastMarketState) {
+      if (key && key in marketExpanded) {
         marketExpanded[key] = !marketExpanded[key];
-        renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+        if (state.marketScope === "global" && lastGlobalMarketState) {
+          renderGlobalMarketCards(lastGlobalMarketState);
+        } else if (lastMarketState) {
+          renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+        }
       }
       return;
     }
@@ -2800,26 +3171,15 @@ function bindEvents() {
       return;
     }
 
+    const globalCoinEl = e.target.closest("[data-global-coin]");
+    if (globalCoinEl && globalCoinEl.dataset.globalCoin) {
+      openCoinDetail(globalCoinEl.dataset.globalCoin);
+      return;
+    }
+
     const volCoinEl = e.target.closest("[data-vol-coin]");
     if (volCoinEl && volCoinEl.dataset.volCoin) {
-      const cid = volCoinEl.dataset.volCoin;
-      const item = lastMarketState?.v?.tokens?.find((x) => x.id === cid);
-      if (item) {
-        $("#sheet-body").innerHTML =
-          '<div class="sheet-title">' + esc(dash(item.name, "–")) + ' <span class="t1-sub">' + esc(dash(item.symbol, "–")) + "</span></div>" +
-          '<div class="dl-head">' + avatarHtml(item.image, dash(item.symbol, "?"), "big") +
-            '<div class="dl-name"><div class="mpills"><span class="mpill">Solana Ecosystem</span></div></div></div>' +
-          '<div class="dl-grid">' +
-            statTile("Price", fmtPrice(item.price_usd)) +
-            statTile("24h Change", item.change_24h_pct != null ? chip(item.change_24h_pct) : null) +
-            statTile("24h Volume", fmtUsd(item.volume_24h_usd), "activity") +
-            statTile("Market Cap", fmtUsd(item.market_cap_usd), "layers") +
-          "</div>" +
-          '<div class="dl-links">' +
-            '<a class="dl-link" href="https://www.coingecko.com/en/coins/' + encodeURIComponent(cid) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko</a>" +
-          "</div>";
-        openSheet();
-      }
+      openCoinDetail(volCoinEl.dataset.volCoin);
       return;
     }
 
@@ -2990,6 +3350,18 @@ function applyHashRoute(forceLoad = false) {
     if (nftId) {
       if (forceLoad || state.tab !== "home") switchTab("home");
       openNftDetail(nftId);
+      return true;
+    }
+  }
+  if (rawHash.startsWith("coin:")) {
+    let coinId = "";
+    try { coinId = decodeURIComponent(rawHash.slice(5).trim()).toLowerCase(); } catch { coinId = rawHash.slice(5).trim().toLowerCase(); }
+    if (COIN_ID_RE.test(coinId)) {
+      if (forceLoad || state.tab !== "market") {
+        state.marketScope = "global";
+        switchTab("market");
+      }
+      openCoinDetail(coinId);
       return true;
     }
   }
