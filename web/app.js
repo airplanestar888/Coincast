@@ -1034,33 +1034,30 @@ function watchlistRowsHtml(items, liveByKey = {}) {
   }).join("") + "</div>";
 }
 
-function solSvgHtml(gradId, stops) {
+function solMonoSvgHtml() {
   return '<svg viewBox="0 0 24 24" fill="none">' +
-    '<defs><linearGradient id="' + gradId + '" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0%" stop-color="' + stops[0] + '"/><stop offset="52%" stop-color="' + stops[1] + '"/><stop offset="100%" stop-color="' + stops[2] + '"/>' +
-    "</linearGradient></defs>" +
-    '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="url(#' + gradId + ')"/>' +
+    '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="currentColor"/>' +
   "</svg>";
 }
 
-function solMarkHtml(uid) {
-  return '<span class="sol-mark" aria-hidden="true">' + solSvgHtml("solg-" + uid, ["#9945FF", "#19FB9B", "#00D1FF"]) + "</span>";
+function solMarkHtml() {
+  return '<span class="panel-mark" aria-hidden="true">' + solMonoSvgHtml() + "</span>";
 }
 
-function solWatermarkHtml(uid) {
-  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid, ["#9945FF", "#14F195", "#00D1FF"]) + "</span>";
+function solWatermarkHtml() {
+  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solMonoSvgHtml() + "</span>";
 }
 
-function cgMarkHtml() {
-  return '<span class="cg-mark" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
+function cgMarkHtml(iconName = "globe") {
+  return panelMarkHtml(iconName);
 }
 
 function cgWatermarkHtml() {
-  return '<span class="card-wm card-wm-cg" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
+  return "";
 }
 
-function panelMarkHtml(iconName, tone = "blue") {
-  return '<span class="panel-mark pm-' + tone + '" aria-hidden="true">' + svgIcon(iconName) + "</span>";
+function panelMarkHtml(iconName) {
+  return '<span class="panel-mark" aria-hidden="true">' + svgIcon(iconName) + "</span>";
 }
 
 const watchAlertBaseline = Object.create(null);
@@ -1179,7 +1176,7 @@ function safetyScannerCardHtml() {
   return (
     '<section class="card card-coingecko span-12">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml() + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
+      '<div class="card-head"><h2>' + cgMarkHtml("search") + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
       '<p class="desc">Paste any Solana token contract address to check mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
       '<form id="token-scan-form" autocomplete="off">' +
         '<div class="cmdbar">' +
@@ -1324,7 +1321,7 @@ function marketScopeBarHtml(scope) {
     '<div class="market-scope-bar span-12">' +
       '<div class="scope-switch" role="tablist" aria-label="Select market scope">' +
         '<button type="button" role="tab" class="scope-btn' + (isSol ? " is-active" : "") + '" data-market-scope="solana" aria-selected="' + (isSol ? "true" : "false") + '">' +
-          '<span class="scope-sol-ico" aria-hidden="true">' + solSvgHtml("solsw", ["#9945FF", "#19FB9B", "#00D1FF"]) + "</span>" +
+          '<span class="scope-sol-ico" aria-hidden="true">' + solMonoSvgHtml() + "</span>" +
           '<span>Solana</span>' +
           '<span class="scope-pill is-sol">Spotlight</span>' +
         "</button>" +
@@ -1352,8 +1349,8 @@ function marketMoreBtn(key, total) {
   "</button>";
 }
 
-function solInlineTagHtml(uid) {
-  return '<span class="sol-inline-tag">' + solSvgHtml("solt-" + uid, ["#9945FF", "#14F195", "#00D1FF"]) + "Solana</span>";
+function solInlineTagHtml() {
+  return '<span class="sol-inline-tag">' + solMonoSvgHtml() + "Solana</span>";
 }
 
 function globalCoinRow(c, { mode = "mcap", maxVol = 1, idx = 0 } = {}) {
@@ -1478,7 +1475,7 @@ function renderGlobalMarketCards(gm) {
     marketScopeBarHtml("global") +
     '<section class="card card-hero card-coingecko span-12">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml() + 'Global Crypto Market</h2><span class="head-badge">' + svgIcon("globe", "sm") + "All Networks · 24h</span></div>" +
+      '<div class="card-head"><h2>' + cgMarkHtml("globe") + 'Global Crypto Market</h2><span class="head-badge">' + svgIcon("globe", "sm") + "All Networks · 24h</span></div>" +
       '<div class="big" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">' +
         '<span>' + fmtUsd(ov.total_market_cap_usd) + "</span>" +
         (ov.market_cap_change_24h_pct != null ? chip(ov.market_cap_change_24h_pct) : "") +
@@ -2058,7 +2055,7 @@ async function loadAlertsView() {
 
     '<section class="card card-coingecko span-5">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml() + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
+      '<div class="card-head"><h2>' + cgMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
       '<p class="desc">Signals summarize observed momentum and liquidity turnover from the last 24 hours:</p>' +
       '<ul class="sig-types">' +
         "<li>" + SIG_TAG.momentum[0] + " steady multi-hour buying &amp; selling</li>" +
@@ -2908,7 +2905,7 @@ function coinDetailHtml(d) {
     d.rank != null ? '<span class="mpill">#' + d.rank + " Global</span>" : "",
     d.category ? '<span class="mpill">' + esc(d.category) + "</span>" : "",
     d.is_solana_spotlight
-      ? '<span class="mpill sol-spot">' + solSvgHtml("soldl", ["#9945FF", "#14F195", "#00D1FF"]) + "Solana Spotlight</span>"
+      ? '<span class="mpill sol-spot">' + solMonoSvgHtml() + "Solana Spotlight</span>"
       : '<span class="mpill">' + svgIcon("globe", "sm") + "Global Market</span>",
   ].filter(Boolean).join("");
 
@@ -3428,11 +3425,10 @@ function initStarfield() {
   if (!ctx) return;
 
   const STAR_PALETTE = [
-    [248, 250, 252], // pure white
-    [224, 242, 254], // ice white
-    [186, 230, 253], // cryo blue
-    [165, 243, 252], // glacier cyan
-    [221, 214, 254], // soft Solana lavender
+    [255, 255, 255],
+    [241, 245, 249],
+    [226, 232, 240],
+    [203, 213, 225],
   ];
 
   let w = 0;
