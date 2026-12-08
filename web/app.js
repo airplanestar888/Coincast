@@ -1367,9 +1367,8 @@ function marketScopeBarHtml(scope) {
 function marketMoreBtn(key, total) {
   if (total <= INITIAL_MARKET_ITEMS) return "";
   const expanded = !!marketExpanded[key];
-  const extra = total - INITIAL_MARKET_ITEMS;
   return '<button type="button" class="btn ghost sm market-more" data-market-more="' + key + '">' +
-    (expanded ? "Show less" : "Show all " + total + " (+" + extra + " more)") +
+    (expanded ? "Show less" : "Show all") +
   "</button>";
 }
 
