@@ -30,7 +30,7 @@ const TOKEN_PRESETS = [
   { label: "TSLAx", address: "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB" },
 ];
 
-const ALLOC_COLORS = ["#0284c7", "#14b8a6", "#7c3aed", "#f59e0b", "#ec4899", "#94a3b8"];
+const ALLOC_COLORS = ["#38bdf8", "#2dd4bf", "#a855f7", "#fbbf24", "#f472b6", "#64748b"];
 
 let inflight = 0;
 function beginLoad() { inflight += 1; updateIsland(); }
@@ -1959,20 +1959,20 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
   for (let g = 0; g <= 3; g++) {
     const val = min + (range * g) / 3;
     const yy = y(val);
-    ctx.strokeStyle = "rgba(15,23,42,0.07)";
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.12)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padL, yy);
     ctx.lineTo(w - padR + 6, yy);
     ctx.stroke();
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = "#94a3b8";
     ctx.fillText("$" + numID(val, dec, dec), w - padR + 10, yy + 3);
   }
 
   candles.forEach((p, i) => {
     const x = padL + slot * i + slot / 2;
     const up = p.c >= p.o;
-    const color = up ? "#16a34a" : "#ef4444";
+    const color = up ? "#22c55e" : "#fb7185";
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -1996,7 +1996,7 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
       }
       return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
     };
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "left";
     ctx.fillText(tickLabel(candles[0].t), padL, height - 5);
     ctx.textAlign = "center";
@@ -3419,7 +3419,192 @@ function applyHashRoute(forceLoad = false) {
   return false;
 }
 
+/* ---------------- Living Cosmic Starfield Engine ---------------- */
+
+function initStarfield() {
+  const canvas = document.getElementById("starfield");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const STAR_PALETTE = [
+    [248, 250, 252], // pure white
+    [224, 242, 254], // ice white
+    [186, 230, 253], // cryo blue
+    [165, 243, 252], // glacier cyan
+    [221, 214, 254], // soft Solana lavender
+  ];
+
+  let w = 0;
+  let h = 0;
+  let dpr = 1;
+  let stars = [];
+  let meteor = null;
+  let nextMeteorAt = performance.now() + 3800;
+  let rafId = 0;
+  let lastTs = performance.now();
+  let scrollY = 0;
+
+  function buildStars() {
+    const count = Math.min(155, Math.max(76, Math.round((w * h) / 8800)));
+    stars = Array.from({ length: count }, (_, i) => {
+      const tier = i % 10 === 0 ? 2 : (i % 3 === 0 ? 1 : 0);
+      const r = tier === 2
+        ? 1.45 + Math.random() * 0.80
+        : tier === 1
+          ? 0.92 + Math.random() * 0.55
+          : 0.48 + Math.random() * 0.42;
+      const rgb = STAR_PALETTE[Math.floor(Math.random() * STAR_PALETTE.length)];
+      const speed = (0.045 + tier * 0.055 + Math.random() * 0.04);
+      return {
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r,
+        tier,
+        rgb,
+        vx: -speed * 0.55,
+        vy: -speed,
+        baseAlpha: tier === 2 ? 0.84 : tier === 1 ? 0.62 : 0.38,
+        amp: tier === 2 ? 0.18 : 0.24,
+        freq: 0.0009 + Math.random() * 0.0018,
+        phase: Math.random() * Math.PI * 2,
+      };
+    });
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth || 390;
+    h = window.innerHeight || 844;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    buildStars();
+  }
+
+  function spawnMeteor(now) {
+    const startX = w * (0.28 + Math.random() * 0.64);
+    const startY = h * (0.04 + Math.random() * 0.26);
+    const angle = Math.PI * (0.76 + Math.random() * 0.08);
+    const speed = 0.42 + Math.random() * 0.22;
+    meteor = {
+      x: startX,
+      y: startY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      len: 78 + Math.random() * 48,
+      born: now,
+      life: 820 + Math.random() * 360,
+    };
+    nextMeteorAt = now + 6500 + Math.random() * 6500;
+  }
+
+  function renderFrame(now) {
+    const dt = Math.min(50, Math.max(0, now - lastTs));
+    lastTs = now;
+    const reduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+
+    ctx.clearRect(0, 0, w, h);
+
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      if (!reduced) {
+        s.x += s.vx * (dt * 0.18);
+        s.y += s.vy * (dt * 0.18);
+        if (s.x < -6) s.x = w + 6;
+        if (s.x > w + 6) s.x = -6;
+        if (s.y < -6) s.y = h + 6;
+        if (s.y > h + 6) s.y = -6;
+      }
+
+      const parallaxY = ((s.y - scrollY * (0.03 + s.tier * 0.035)) % (h + 12) + (h + 12)) % (h + 12) - 6;
+      const twinkle = reduced ? 0 : Math.sin(now * s.freq + s.phase) * s.amp;
+      const alpha = Math.max(0.12, Math.min(1, s.baseAlpha + twinkle));
+      const [cr, cg, cb] = s.rgb;
+
+      if (s.tier === 2) {
+        const glow = ctx.createRadialGradient(s.x, parallaxY, 0, s.x, parallaxY, s.r * 4.4);
+        glow.addColorStop(0, "rgba(" + cr + "," + cg + "," + cb + "," + (alpha * 0.45).toFixed(3) + ")");
+        glow.addColorStop(1, "rgba(" + cr + "," + cg + "," + cb + ",0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(s.x, parallaxY, s.r * 4.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "rgba(" + cr + "," + cg + "," + cb + "," + alpha.toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(s.x, parallaxY, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (!reduced) {
+      if (!meteor && now >= nextMeteorAt) spawnMeteor(now);
+      if (meteor) {
+        const age = now - meteor.born;
+        if (age >= meteor.life) {
+          meteor = null;
+        } else {
+          meteor.x += meteor.vx * dt;
+          meteor.y += meteor.vy * dt;
+          const p = age / meteor.life;
+          const mAlpha = p < 0.2 ? (p / 0.2) : (1 - (p - 0.2) / 0.8);
+          const mag = Math.hypot(meteor.vx, meteor.vy) || 1;
+          const tx = meteor.x - (meteor.vx / mag) * meteor.len;
+          const ty = meteor.y - (meteor.vy / mag) * meteor.len;
+          const grad = ctx.createLinearGradient(meteor.x, meteor.y, tx, ty);
+          grad.addColorStop(0, "rgba(224, 242, 254," + (0.80 * mAlpha).toFixed(3) + ")");
+          grad.addColorStop(0.35, "rgba(125, 211, 252," + (0.36 * mAlpha).toFixed(3) + ")");
+          grad.addColorStop(1, "rgba(125, 211, 252, 0)");
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 1.35;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(meteor.x, meteor.y);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+        }
+      }
+      rafId = requestAnimationFrame(renderFrame);
+    }
+  }
+
+  function startLoop() {
+    if (rafId || document.hidden) return;
+    lastTs = performance.now();
+    rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function stopLoop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  resize();
+  if (reducedMotionQuery && reducedMotionQuery.matches) {
+    renderFrame(performance.now());
+  } else {
+    startLoop();
+  }
+
+  const appEl = document.getElementById("app");
+  if (appEl) {
+    appEl.addEventListener("scroll", () => { scrollY = appEl.scrollTop; }, { passive: true });
+  }
+  window.addEventListener("resize", debounce(() => {
+    resize();
+    if (reducedMotionQuery && reducedMotionQuery.matches) renderFrame(performance.now());
+  }, 180));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopLoop();
+    else startLoop();
+  });
+}
+
 function init() {
+  initStarfield();
   setTimeout(dismissSplash, 5000);
   bindEvents();
   updateTopbarWalletBtn();
