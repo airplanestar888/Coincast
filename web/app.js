@@ -1275,7 +1275,7 @@ async function loadHome() {
 
   if (!v) {
     $("#home-root").innerHTML = viewErrorHtml(
-      "Market data is not available right now — check that the backend server and COINGECKO_API_KEY are configured.",
+      "Market data is temporarily unavailable — please refresh in a moment.",
     );
     dismissSplash();
     return;
@@ -1567,7 +1567,7 @@ async function loadMarket() {
     if (!gm) {
       if (!lastGlobalMarketState) {
         root.innerHTML = marketScopeBarHtml("global") + viewErrorHtml(
-          "Global market data is not available right now — check that the backend server is running.",
+          "Global market data is temporarily unavailable — please refresh in a moment.",
         );
       }
       dismissSplash();
@@ -1594,7 +1594,7 @@ async function loadMarket() {
   if (!v) {
     if (!lastMarketState) {
       root.innerHTML = marketScopeBarHtml("solana") + viewErrorHtml(
-        "Market data is not available right now — check that the backend server is running.",
+        "Market data is temporarily unavailable — please refresh in a moment.",
       );
     }
     dismissSplash();
@@ -1835,7 +1835,7 @@ async function loadPortfolioView() {
       pfSrc = null;
       updateIsland();
       root.innerHTML = viewErrorHtml(
-        "Wallet data could not be loaded — check the Solana address and verify the backend is running.",
+        "Wallet data could not be loaded — double-check the Solana address and try again.",
       ) + portfolioFormHtml();
       dismissSplash();
       return;
@@ -1931,8 +1931,9 @@ function sigItem(s) {
     ? '<span class="tag' + dir.cls + '">' + svgIcon(dir.icon, "sm") + esc(s.tagText) + "</span>"
     : SIG_TAG[s.type] ? SIG_TAG[s.type][0] : '<span class="tag">' + esc(dash(s.type, "signal")) + "</span>";
   const sym = dash(s.symbol || s.asset, "–");
+  const strengthLabel = hasStrength ? String(s.strength).charAt(0).toUpperCase() + String(s.strength).slice(1) : "";
   const leftContext = metaLineHtml([
-    hasStrength ? '<span class="strength">' + dots + " " + esc(s.strength) + "</span>" : "",
+    hasStrength ? '<span class="strength">' + dots + " " + esc(strengthLabel) + "</span>" : "",
     s.age_hours != null ? '<span>' + fmtAgeShort(s.age_hours) + " pool</span>" : "",
   ]);
 
@@ -2081,7 +2082,7 @@ async function loadAlertsView() {
 
   if (!t || !Array.isArray(t.signals)) {
     $("#alert-root").innerHTML = viewErrorHtml(
-      "Signal data is not available right now — check that the backend server is running.",
+      "Signal data is temporarily unavailable — please refresh in a moment.",
     );
     dismissSplash();
     return;
@@ -2160,6 +2161,14 @@ function gtScoreBadge(score) {
   const s = Math.round(score);
   const cls = s >= 70 ? "f-ok" : s >= 40 ? "f-warn" : "f-bad";
   return '<span class="flag ' + cls + '">' + s + " / 100</span>";
+}
+
+function honeypotBadgeHtml(safe) {
+  if (!safe) return "Unverified";
+  if (safe.is_honeypot) return '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>";
+  const st = String(safe.honeypot_status || "").trim().toLowerCase();
+  if (st === "no" || st === "false" || st === "0") return '<span class="flag f-ok">Clear</span>';
+  return "Unverified";
 }
 
 function computeSafetyVerdict(d) {
@@ -2720,7 +2729,7 @@ function tokenDetailHtml(d) {
             (safe.gt_score != null ? statTile("Trust score", gtScoreBadge(safe.gt_score)) : "") +
             statTile("New minting", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
             statTile("Wallet freeze", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-            statTile("Can sell? (Honeypot)", safe.is_honeypot ? '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>" : esc(dash(safe.honeypot_status, "Unknown"))) +
+            statTile("Honeypot check", honeypotBadgeHtml(safe)) +
             (safe.top_10_holders_pct != null ? statTile("Top 10 wallets", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
             (safe.developer_holding_percentage != null ? statTile("Creator holds", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
           "</div>"
@@ -2855,7 +2864,7 @@ function nftDetailHtml(d) {
     '<div class="dl-links">' +
       '<a class="dl-link" href="https://www.coingecko.com/en/nft/' + esc(d.id) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko NFT</a>" +
     "</div>" +
-    '<p class="fine">Collection ID: ' + esc(dash(d.id, "–")) + " · Data by CoinGecko API</p>"
+    '<p class="fine">Solana NFT collection data by CoinGecko API</p>'
   );
 }
 
@@ -3018,7 +3027,7 @@ function coinDetailHtml(d) {
       linkBtn(links.twitter, "xLogo", "X") +
       linkBtn(links.explorer, "external", "Explorer") +
     "</div>" +
-    '<p class="fine">CoinGecko ID: ' + esc(cid) + " · Global market data by CoinGecko API</p>"
+    '<p class="fine">Global market data by CoinGecko API</p>'
   );
 }
 
