@@ -245,9 +245,9 @@ function buildTokenActionGetResponse(token, origin) {
     'Data by CoinGecko API · Routed via Jupiter.',
   ].filter(Boolean).join('\n');
 
-  const icon = token.logo && /^https?:\/\//i.test(token.logo)
-    ? token.logo
-    : `${origin}/coingecko-logo.png`;
+  const icon = addr
+    ? `${origin}/share/icon/token/${encodeURIComponent(addr)}.png`
+    : (token.logo && /^https?:\/\//i.test(token.logo) ? token.logo : `${origin}/icon-512.png`);
 
   if (verdict.blocked || isSol) {
     return {
@@ -296,27 +296,45 @@ function buildTokenActionGetResponse(token, origin) {
   };
 }
 
-function injectShareMeta(baseHtml, { title, desc, img, url, hashTarget }) {
+function injectShareMeta(baseHtml, { title, desc, img, url, hashTarget, useAssetPageIcon = false }) {
+  const safeTitle = escapeHtml(title);
+  const safeDesc = escapeHtml(desc);
+  const safeImg = escapeHtml(img);
+  const safeUrl = escapeHtml(url);
+
+  let html = baseHtml
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${safeDesc}">`);
+
+  if (useAssetPageIcon && img) {
+    html = html
+      .replace(/<link\s+rel="icon"[^>]*>/i, `<link rel="icon" href="${safeImg}" id="app-favicon">`)
+      .replace(/<link\s+rel="apple-touch-icon"[^>]*>/i, `<link rel="apple-touch-icon" href="${safeImg}" id="app-touch-icon">`);
+  }
+
   const metaTags = [
+    `<meta property="og:site_name" content="CoinCast">`,
     `<meta property="og:type" content="website">`,
-    `<meta property="og:title" content="${escapeHtml(title)}">`,
-    `<meta property="og:description" content="${escapeHtml(desc)}">`,
-    `<meta property="og:image" content="${escapeHtml(img)}">`,
-    `<meta property="og:url" content="${escapeHtml(url)}">`,
+    `<meta property="og:title" content="${safeTitle}">`,
+    `<meta property="og:description" content="${safeDesc}">`,
+    `<meta property="og:image" content="${safeImg}">`,
+    `<meta property="og:image:secure_url" content="${safeImg}">`,
+    `<meta property="og:image:alt" content="${safeTitle}">`,
+    `<meta property="og:url" content="${safeUrl}">`,
     `<meta name="twitter:card" content="summary">`,
-    `<meta name="twitter:title" content="${escapeHtml(title)}">`,
-    `<meta name="twitter:description" content="${escapeHtml(desc)}">`,
-    `<meta name="twitter:image" content="${escapeHtml(img)}">`,
+    `<meta name="twitter:title" content="${safeTitle}">`,
+    `<meta name="twitter:description" content="${safeDesc}">`,
+    `<meta name="twitter:image" content="${safeImg}">`,
     hashTarget
       ? `<script>if(!location.hash)history.replaceState(null,"","/${escapeHtml(hashTarget)}");</script>`
       : '',
   ].filter(Boolean).join('\n  ');
 
-  return baseHtml.replace('</head>', `  ${metaTags}\n</head>`);
+  return html.replace('</head>', `  ${metaTags}\n</head>`);
 }
 
-function renderBlinkHtml(baseHtml, token, origin) {
-  const addr = normalizeMint(token?.address || '');
+function renderBlinkHtml(baseHtml, token, origin, fallbackAddress = '') {
+  const addr = normalizeMint(token?.address || fallbackAddress || '');
   const sym = token?.symbol || 'Token';
   const name = token?.name || sym;
   const verdict = token ? summarizeTokenSafety(token) : { badge: 'Pre-Buy Check', summary: 'Solana token safety radar powered by CoinGecko.' };
@@ -324,20 +342,25 @@ function renderBlinkHtml(baseHtml, token, origin) {
   const desc = token
     ? `${fmtCompactUsd(token.price_usd)} · Liq ${fmtCompactUsd(token.reserve_in_usd)} · ${verdict.summary}`
     : verdict.summary;
-  const img = token?.logo && /^https?:\/\//i.test(token.logo) ? token.logo : `${origin}/coingecko-logo.png`;
+  const img = addr
+    ? `${origin}/share/icon/token/${encodeURIComponent(addr)}.png`
+    : (token?.logo && /^https?:\/\//i.test(token.logo) ? token.logo : `${origin}/icon-512.png`);
   const url = `${origin}/blink/${encodeURIComponent(addr)}`;
-  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#token:${addr}` });
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#token:${addr}`, useAssetPageIcon: Boolean(addr) });
 }
 
 function renderNftShareHtml(baseHtml, nft, id, origin) {
-  const name = nft?.name || id || 'Solana NFT';
+  const cleanId = String(nft?.id || id || '').trim();
+  const name = nft?.name || cleanId || 'Solana NFT';
   const title = `${name} — Solana NFT | CoinCast`;
   const desc = nft
     ? `Floor ${fmtCompactUsd(nft.floor_price_usd)} · 24h Vol ${fmtCompactUsd(nft.volume_24h_usd)} · MCap ${fmtCompactUsd(nft.market_cap_usd)}`
     : 'Solana NFT floor price, 24h volume & momentum powered by CoinGecko.';
-  const img = nft?.image && /^https?:\/\//i.test(nft.image) ? nft.image : `${origin}/coingecko-logo.png`;
-  const url = `${origin}/share/nft/${encodeURIComponent(id)}`;
-  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#nft:${encodeURIComponent(id)}` });
+  const img = cleanId
+    ? `${origin}/share/icon/nft/${encodeURIComponent(cleanId)}.png`
+    : (nft?.image && /^https?:\/\//i.test(nft.image) ? nft.image : `${origin}/icon-512.png`);
+  const url = `${origin}/share/nft/${encodeURIComponent(cleanId)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#nft:${encodeURIComponent(cleanId)}`, useAssetPageIcon: Boolean(cleanId) });
 }
 
 function renderWalletShareHtml(baseHtml, portfolio, address, origin) {
@@ -348,13 +371,14 @@ function renderWalletShareHtml(baseHtml, portfolio, address, origin) {
   const desc = count != null
     ? `Portfolio value ${fmtCompactUsd(portfolio.total_value_usd)} across ${count} SPL tokens · PnL, RWA & Safety Radar on CoinCast.`
     : 'Read-only Solana wallet balances, PnL, RWA & token safety radar on CoinCast.';
-  const img = `${origin}/coingecko-logo.png`;
+  const img = `${origin}/icon-512.png`;
   const url = `${origin}/share/wallet/${encodeURIComponent(address)}`;
-  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#${address}` });
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#${address}`, useAssetPageIcon: false });
 }
 
 function renderCoinShareHtml(baseHtml, coin, id, origin) {
-  const sym = coin?.symbol || String(id || 'COIN').toUpperCase();
+  const cleanId = String(coin?.id || id || '').trim().toLowerCase();
+  const sym = coin?.symbol || String(cleanId || 'COIN').toUpperCase();
   const name = coin?.name || sym;
   const rankTag = coin?.rank != null ? `#${coin.rank} · ` : '';
   const title = `${name} (${sym}) — ${rankTag}Global Market | CoinCast`;
@@ -369,9 +393,11 @@ function renderCoinShareHtml(baseHtml, coin, id, origin) {
         coin.volume_24h_usd != null ? `24h Vol ${fmtCompactUsd(coin.volume_24h_usd)}` : null,
       ].filter(Boolean).join(' · ')
     : 'Global crypto market stats & 7-day candlestick chart powered by CoinGecko on CoinCast.';
-  const img = coin?.logo && /^https?:\/\//i.test(coin.logo) ? coin.logo : `${origin}/coingecko-logo.png`;
-  const url = `${origin}/share/coin/${encodeURIComponent(id)}`;
-  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#coin:${encodeURIComponent(id)}` });
+  const img = cleanId
+    ? `${origin}/share/icon/coin/${encodeURIComponent(cleanId)}.png`
+    : (coin?.logo && /^https?:\/\//i.test(coin.logo) ? coin.logo : `${origin}/icon-512.png`);
+  const url = `${origin}/share/coin/${encodeURIComponent(cleanId)}`;
+  return injectShareMeta(baseHtml, { title, desc, img, url, hashTarget: `#coin:${encodeURIComponent(cleanId)}`, useAssetPageIcon: Boolean(cleanId) });
 }
 
 async function broadcastSignedTransaction(signedTransactionBase64) {

@@ -302,6 +302,21 @@ const gtTokenPools = (address) => gtGet(`/networks/solana/tokens/${encodeURIComp
 /* Shared shaping helpers                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Picks the first valid HTTP(S) image URL and rejects GeckoTerminal's
+ * literal `"missing.png"` placeholder so fallback chains keep searching.
+ */
+function validImageUrl(...candidates) {
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!/^https?:\/\//i.test(trimmed)) continue;
+    if (/missing\.png/i.test(trimmed)) continue;
+    return trimmed;
+  }
+  return null;
+}
+
 /** Indexes a GeckoTerminal `included` array so pools can be joined to tokens. */
 function indexIncluded(included) {
   const map = new Map();
@@ -343,7 +358,7 @@ function poolSummary(pool, included) {
     base_name: base?.attributes?.name ?? null,
     base_token_address: base?.attributes?.address ?? null,
     quote_symbol: quote?.attributes?.symbol ?? null,
-    image: base?.attributes?.image_url ?? null,
+    image: validImageUrl(base?.attributes?.image_url),
     coingecko_coin_id: base?.attributes?.coingecko_coin_id ?? null,
     dex: dex?.attributes?.name ?? dex?.id ?? null,
     created_at: createdAt,
@@ -682,7 +697,7 @@ function shapeGlobalMarketCoin(coin, mintMap, nativeSet) {
     id: coin.id,
     symbol: sym,
     name: coin.name ?? sym,
-    image: coin.image ?? null,
+    image: validImageUrl(coin.image),
     rank: num(coin.market_cap_rank),
     price_usd: num(coin.current_price),
     market_cap_usd: num(coin.market_cap),
@@ -778,7 +793,7 @@ async function getCoin(id) {
     id: coin.id,
     name: coin.name ?? coin.id,
     symbol: coin.symbol ? String(coin.symbol).toUpperCase() : null,
-    logo: coin.image?.large ?? coin.image?.small ?? null,
+    logo: validImageUrl(coin.image?.large, coin.image?.small, coin.image?.thumb),
     rank: num(coin.market_cap_rank),
     category: pickPrimaryCategory(coin.categories),
     asset_platform_id: coin.asset_platform_id ?? null,
@@ -1004,6 +1019,19 @@ async function getToken(address) {
   const twitterHandle = contract?.links?.twitter_screen_name || cgAttrs?.twitter_handle || null;
   const homepage = contract?.links?.homepage?.find((url) => typeof url === 'string' && url);
   const resolvedAddress = contract?.platforms?.solana ?? cgTokenAttrs?.address ?? cgAttrs?.address ?? baseAttrs?.address ?? lookupAddr;
+  let resolvedLogo = validImageUrl(
+    contract?.image?.large,
+    contract?.image?.small,
+    cgTokenAttrs?.image_url,
+    cgAttrs?.image?.large,
+    cgAttrs?.image_url,
+    baseAttrs?.image_url,
+  );
+  if (!resolvedLogo) {
+    const gtInfo = await gtTokenInfo(lookupAddr).catch(() => null);
+    const gtAttrs = gtInfo?.data?.attributes ?? null;
+    resolvedLogo = validImageUrl(gtAttrs?.image?.large, gtAttrs?.image_url);
+  }
 
   return {
     address: resolvedAddress,
@@ -1015,7 +1043,7 @@ async function getToken(address) {
         : cgAttrs?.symbol
           ? String(cgAttrs.symbol).toUpperCase()
           : baseAttrs?.symbol ?? (poolBaseName(poolAttrs) ? poolBaseName(poolAttrs).toUpperCase() : null),
-    logo: contract?.image?.large ?? cgTokenAttrs?.image_url ?? cgAttrs?.image?.large ?? cgAttrs?.image_url ?? baseAttrs?.image_url ?? null,
+    logo: resolvedLogo,
     dex: dexName,
     links: {
       website: homepage ?? cgAttrs?.websites?.[0] ?? baseAttrs?.websites?.[0] ?? null,
@@ -1260,7 +1288,7 @@ async function getTokensMulti(addresses) {
       address: attrs.address ?? null,
       symbol: attrs.symbol ? String(attrs.symbol).toUpperCase() : null,
       name: attrs.name ?? null,
-      image: attrs.image_url ?? null,
+      image: validImageUrl(attrs.image_url),
       coingecko_id: attrs.coingecko_coin_id ?? null,
       decimals: num(attrs.decimals),
       price_usd: num(attrs.price_usd),
@@ -1355,7 +1383,7 @@ async function getNft(id) {
     id: nft.id ?? id,
     name: nft.name ?? null,
     symbol: nft.symbol ?? null,
-    image: nft.image?.small ?? null,
+    image: validImageUrl(nft.image?.small_2x, nft.image?.large, nft.image?.small),
     // CoinGecko's NFT payload has no creator field today; stays null so the UI
     // can hide the row instead of rendering an empty label.
     creator: nft.creator ?? null,
@@ -1486,7 +1514,7 @@ async function getNfts() {
       id: nft.id,
       name: nft.name,
       symbol: nft.symbol ?? null,
-      image: nft.image?.small_2x ?? nft.image?.small ?? null,
+      image: validImageUrl(nft.image?.small_2x, nft.image?.large, nft.image?.small),
       floor_price_usd: num(nft.floor_price?.usd),
       floor_price_sol: num(nft.floor_price?.native_currency),
       market_cap_usd: num(nft.market_cap?.usd),

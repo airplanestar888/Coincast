@@ -244,6 +244,63 @@ async function hit(label, path, check, expectedStatus = 200) {
     return null;
   }));
 
+  // Non-JSON static & share preview icon checks
+  async function hitRaw(label, path, verify) {
+    const startedAt = Date.now();
+    try {
+      const response = await fetch(BASE + path, { signal: AbortSignal.timeout(20_000) });
+      const buf = Buffer.from(await response.arrayBuffer());
+      const ms = Date.now() - startedAt;
+      const problem = response.status === 200 ? verify(response, buf) : `expected HTTP 200, got ${response.status}`;
+      const status = problem ? 'FAIL' : 'PASS';
+      console.log(`\n${status} ${label} — GET ${path} → ${response.status} in ${ms}ms (${response.headers.get('content-type')}, ${buf.length}B)`);
+      if (problem) console.log(`  problem: ${problem}`);
+      return !problem;
+    } catch (err) {
+      console.log(`\nFAIL ${label} — GET ${path} → ${err.message}`);
+      return false;
+    }
+  }
+
+  let fallbackBytes = 0;
+  results.push(await hitRaw('monochrome browser favicon svg', '/icon.svg', (res, buf) => {
+    const svg = buf.toString('utf8');
+    if (!/image\/svg\+xml/i.test(res.headers.get('content-type') || '')) return 'expected image/svg+xml';
+    if (/#0284c7|#14b8a6/i.test(svg)) return 'old blue/teal gradient still present in icon.svg';
+    return null;
+  }));
+
+  results.push(await hitRaw('monochrome fallback png icon', '/icon-512.png', (res, buf) => {
+    if (!/image\/png/i.test(res.headers.get('content-type') || '')) return 'expected image/png';
+    if (buf.length < 1000) return 'icon-512.png unexpectedly small';
+    fallbackBytes = buf.length;
+    return null;
+  }));
+
+  results.push(await hitRaw('blink share html uses BONK coin icon', '/blink/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', (_res, buf) => {
+    const html = buf.toString('utf8');
+    if (!html.includes('/share/icon/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263.png')) {
+      return 'blink HTML missing /share/icon/token/<BONK>.png meta tag';
+    }
+    return null;
+  }));
+
+  results.push(await hitRaw('share icon proxy serves BONK logo', '/share/icon/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263.png', (res, buf) => {
+    const ct = res.headers.get('content-type') || '';
+    if (!/^image\//i.test(ct)) return `expected image/* content-type, got ${ct}`;
+    if (buf.length < 500) return 'BONK share icon payload too small';
+    if (fallbackBytes && buf.length === fallbackBytes) return 'served fallback icon instead of BONK coin logo';
+    return null;
+  }));
+
+  results.push(await hitRaw('share icon proxy serves BTC logo', '/share/icon/coin/bitcoin.png', (res, buf) => {
+    const ct = res.headers.get('content-type') || '';
+    if (!/^image\//i.test(ct)) return `expected image/* content-type, got ${ct}`;
+    if (buf.length < 500) return 'BTC share icon payload too small';
+    if (fallbackBytes && buf.length === fallbackBytes) return 'served fallback icon instead of BTC coin logo';
+    return null;
+  }));
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);
   process.exit(passed === results.length ? 0 : 1);

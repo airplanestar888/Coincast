@@ -207,6 +207,26 @@ async function copyText(text, okMsg = "Copied to clipboard") {
   }
 }
 
+const DEFAULT_FAVICON_HREF = "/icon.svg?v=3";
+const DEFAULT_TOUCH_ICON_HREF = "/icon-512.png?v=3";
+
+function ensureBrowserFaviconMonochrome() {
+  const fav = document.getElementById("app-favicon");
+  if (fav) {
+    fav.setAttribute("type", "image/svg+xml");
+    if (fav.getAttribute("href") !== DEFAULT_FAVICON_HREF) {
+      fav.setAttribute("href", DEFAULT_FAVICON_HREF);
+    }
+  }
+}
+
+function setShareTouchIcon(iconUrl) {
+  const touch = document.getElementById("app-touch-icon");
+  if (touch) {
+    touch.setAttribute("href", iconUrl || DEFAULT_TOUCH_ICON_HREF);
+  }
+}
+
 async function shareUniversal({ title, text, url, copyValue, okMsg }) {
   const fallbackVal = copyValue || url;
   const msg = okMsg || "Link copied — paste anywhere to share";
@@ -1146,7 +1166,10 @@ function evaluateWatchAlerts(items, liveByKey) {
       watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
       toast("Alert: " + alertMsg);
       if ("Notification" in window && Notification.permission === "granted") {
-        try { new Notification("CoinCast Watchlist Alert", { body: alertMsg, icon: "/coingecko-logo.png" }); } catch { /* ignore */ }
+        const notifIcon = item.kind === "coin" && item.id
+          ? "/share/icon/coin/" + encodeURIComponent(item.id) + ".png"
+          : (item.address ? "/share/icon/token/" + encodeURIComponent(item.address) + ".png" : "/icon-512.png");
+        try { new Notification("CoinCast Watchlist Alert", { body: alertMsg, icon: notifIcon }); } catch { /* ignore */ }
       }
     }
   }
@@ -2662,11 +2685,11 @@ async function executeInAppSwap() {
 
 function tokenDetailHtml(d) {
   activeTokenData = d;
+  setShareTouchIcon(d.address ? "/share/icon/token/" + encodeURIComponent(d.address) + ".png" : DEFAULT_TOUCH_ICON_HREF);
   const name = esc(dash(d.name, "–"));
   const sym = esc(dash(d.symbol, "–"));
   const links = d.links || {};
   const watched = isWatchlisted(d.address);
-  const shareUrl = location.origin + "/#token:" + d.address;
   const jupUrl = d.address !== "So11111111111111111111111111111111111111112"
     ? "https://jup.ag/swap/SOL-" + encodeURIComponent(d.address)
     : null;
@@ -2790,6 +2813,7 @@ function tokenDetailHtml(d) {
 }
 
 function nftDetailHtml(d) {
+  setShareTouchIcon(d.id ? "/share/icon/nft/" + encodeURIComponent(d.id) + ".png" : DEFAULT_TOUCH_ICON_HREF);
   activeTokenData = {
     kind: "nft",
     id: d.id,
@@ -2851,6 +2875,7 @@ function openSheet() {
 function closeSheet() {
   if (!sheetOpen) return;
   sheetOpen = false;
+  setShareTouchIcon(DEFAULT_TOUCH_ICON_HREF);
   $("#sheet").classList.remove("show");
   $("#sheet-backdrop").classList.remove("show");
   setTimeout(() => {
@@ -2904,6 +2929,7 @@ async function openTokenDetail(addr) {
 
 function coinDetailHtml(d) {
   const cid = String(d.id || "").toLowerCase();
+  setShareTouchIcon(cid ? "/share/icon/coin/" + encodeURIComponent(cid) + ".png" : DEFAULT_TOUCH_ICON_HREF);
   activeTokenData = {
     kind: "coin",
     id: cid,
@@ -3626,6 +3652,7 @@ function initStarfield() {
 }
 
 function init() {
+  ensureBrowserFaviconMonochrome();
   initStarfield();
   setTimeout(dismissSplash, 5000);
   bindEvents();

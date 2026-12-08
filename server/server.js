@@ -44,6 +44,78 @@ const NFT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,119}$/;
 const COIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 
 const cache = new cacheLib.TTLCache();
+const iconCache = new cacheLib.TTLCache(3_600_000, 120);
+const SAFE_RASTER_CONTENT_TYPE = /^image\/(png|jpe?g|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)\b/i;
+const MAX_SHARE_ICON_BYTES = 4 * 1024 * 1024;
+let fallbackIconBuf = null;
+
+function getFallbackIconBuffer() {
+  if (fallbackIconBuf) return fallbackIconBuf;
+  try {
+    fallbackIconBuf = fs.readFileSync(path.join(WEB_DIR, 'icon-512.png'));
+  } catch {
+    fallbackIconBuf = null;
+  }
+  return fallbackIconBuf;
+}
+
+function expandShareIconCandidates(rawUrl) {
+  if (typeof rawUrl !== 'string') return [];
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed) || /missing\.png/i.test(trimmed)) return [];
+  const upgraded = trimmed.replace(
+    /(\/\/(?:coin-images|assets)\.coingecko\.com\/coins\/images\/\d+\/)(?:small|thumb)(\/)/i,
+    '$1large$2',
+  );
+  return upgraded !== trimmed ? [upgraded, trimmed] : [trimmed];
+}
+
+async function serveShareIcon(res, upstreamUrl) {
+  res.set('Access-Control-Allow-Origin', '*');
+  const candidates = expandShareIconCandidates(upstreamUrl);
+  const now = Date.now();
+  if (candidates.length) {
+    const cacheKey = candidates[0];
+    const hit = iconCache.get(cacheKey, now);
+    if (hit) {
+      res.set('Content-Type', hit.value.contentType);
+      res.set('Cache-Control', 'public, max-age=86400');
+      res.set('X-Cache', 'HIT');
+      return res.send(hit.value.buf);
+    }
+    for (const url of candidates) {
+      try {
+        const upstream = await fetch(url, {
+          headers: {
+            Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9,*/*;q=0.5',
+            'User-Agent': 'CoinCast/1.0 (+https://coincast.envi.web.id)',
+          },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!upstream.ok) continue;
+        const rawCt = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!SAFE_RASTER_CONTENT_TYPE.test(rawCt)) continue;
+        const arr = await upstream.arrayBuffer();
+        if (!arr.byteLength || arr.byteLength > MAX_SHARE_ICON_BYTES) continue;
+        const buf = Buffer.from(arr);
+        iconCache.set(cacheKey, { buf, contentType: rawCt }, 3_600_000, Date.now());
+        res.set('Content-Type', rawCt);
+        res.set('Cache-Control', 'public, max-age=86400');
+        res.set('X-Cache', 'MISS');
+        return res.send(buf);
+      } catch {
+        // try next candidate or monochrome fallback
+      }
+    }
+  }
+  const fb = getFallbackIconBuffer();
+  if (fb) {
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.send(fb);
+  }
+  return res.status(404).end();
+}
 
 /**
  * Wraps an endpoint with cache + honest cache headers.
@@ -468,6 +540,41 @@ app.use('/api', (req, res) => {
 
 const hasWeb = fs.existsSync(path.join(WEB_DIR, 'index.html'));
 if (hasWeb) {
+  app.get('/share/icon/token/:rawAddress', async (req, res) => {
+    const address = String(req.params.rawAddress ?? '').trim().replace(/\.(png|jpe?g|webp)$/i, '');
+    if (!SOLANA_ADDRESS.test(address)) {
+      return serveShareIcon(res, null);
+    }
+    const token = await getTokenCached(address).catch(() => null);
+    return serveShareIcon(res, token?.logo ?? null);
+  });
+
+  app.get('/share/icon/coin/:rawId', async (req, res) => {
+    const id = String(req.params.rawId ?? '').trim().replace(/\.(png|jpe?g|webp)$/i, '').toLowerCase();
+    if (!COIN_ID.test(id)) {
+      return serveShareIcon(res, null);
+    }
+    const now = Date.now();
+    const hit = cache.get(`coin:${id}`, now);
+    const coin = hit
+      ? hit.value
+      : await cg.getCoin(id).then((d) => { cache.set(`coin:${id}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
+    return serveShareIcon(res, coin?.logo ?? null);
+  });
+
+  app.get('/share/icon/nft/:rawId', async (req, res) => {
+    const id = String(req.params.rawId ?? '').trim().replace(/\.(png|jpe?g|webp)$/i, '');
+    if (!NFT_ID.test(id)) {
+      return serveShareIcon(res, null);
+    }
+    const now = Date.now();
+    const hit = cache.get(`nft:${id}`, now);
+    const nft = hit
+      ? hit.value
+      : await cg.getNft(id).then((d) => { cache.set(`nft:${id}`, d, cacheLib.DEFAULT_TTL_MS, now); return d; }).catch(() => null);
+    return serveShareIcon(res, nft?.image ?? null);
+  });
+
   app.get('/blink/:address', async (req, res) => {
     const address = String(req.params.address ?? '').trim();
     res.set(actions.ACTIONS_CORS_HEADERS);
@@ -476,7 +583,7 @@ if (hasWeb) {
       return res.type('html').send(baseHtml);
     }
     const token = await getTokenCached(address).catch(() => null);
-    res.type('html').send(actions.renderBlinkHtml(baseHtml, token, requestOrigin(req)));
+    res.type('html').send(actions.renderBlinkHtml(baseHtml, token, requestOrigin(req), address));
   });
 
   app.get('/share/nft/:id', async (req, res) => {
