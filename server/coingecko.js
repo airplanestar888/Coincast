@@ -676,7 +676,7 @@ async function getVolume() {
       .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
       .slice(0, 8),
     tokens,
-    note: 'The solana-ecosystem category includes assets merely listed on Solana (USDT, USDC, LINK); native_volume_24h_usd excludes stablecoins while total_volume_24h_usd matches CoinGecko.',
+    note: 'Total reflects CoinGecko Solana ecosystem volume; Native excludes stablecoins.',
   };
 }
 
