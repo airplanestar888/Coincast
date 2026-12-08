@@ -2131,16 +2131,20 @@ let sheetReturnFocus = null;
 
 function sheetSkel(title) {
   return (
-    '<div class="sheet-title">' + esc(title) + "</div>" +
-    '<div class="skel-line w60"></div><div class="skel-line"></div><div class="skel-line w80"></div>'
+    '<div class="sheet-scroll" style="padding-bottom:20px">' +
+      '<div class="sheet-title">' + esc(title) + "</div>" +
+      '<div class="skel-line w60"></div><div class="skel-line"></div><div class="skel-line w80"></div>' +
+    "</div>"
   );
 }
 
 function sheetErrorHtml(title) {
   return (
-    '<div class="sheet-title">' + esc(title) + "</div>" +
-    emptyStateHtml("search", "warn", "Details could not be loaded for this asset.") +
-    '<div style="text-align:center;margin-top:8px"><button type="button" class="btn ghost sm" id="sheet-retry">Try again</button></div>'
+    '<div class="sheet-scroll" style="padding-bottom:20px">' +
+      '<div class="sheet-title">' + esc(title) + "</div>" +
+      emptyStateHtml("search", "warn", "Details could not be loaded for this asset.") +
+      '<div style="text-align:center;margin-top:8px"><button type="button" class="btn ghost sm" id="sheet-retry">Try again</button></div>' +
+    "</div>"
   );
 }
 
@@ -2775,9 +2779,33 @@ function tokenDetailHtml(d) {
     href ? '<a class="dl-link" href="' + esc(href) + '" target="_blank" rel="noopener">' + svgIcon(icon, "sm") + txt + "</a>" : "";
 
   return (
-    '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
-    '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
-      '<div class="dl-name"><div class="mpills">' + (metaPills || '<span class="mpill">Solana SPL</span>') + "</div></div></div>" +
+    '<div class="sheet-scroll">' +
+      '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
+      '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
+        '<div class="dl-name"><div class="mpills">' + (metaPills || '<span class="mpill">Solana SPL</span>') + "</div></div></div>" +
+      '<div class="dl-grid">' +
+        statTile("Price", fmtPrice(d.price_usd)) +
+        statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
+        statTile("Full value (FDV)", fmtUsd(d.fdv_usd), "layers") +
+        statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
+        statTile("Market Cap", fmtUsd(d.market_cap_usd)) +
+        pnlTiles +
+      "</div>" +
+      rwaLine +
+      safetyRows +
+      '<div id="sheet-chart-slot"></div>' +
+      '<div class="dl-links">' +
+        '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Mint</button>" +
+        linkBtn(jupUrl, "swap", "Jupiter") +
+        linkBtn(links.solscan, "external", "Solscan") +
+        linkBtn(links.geckoterminal, "external", "GeckoTerminal") +
+        linkBtn(links.coingecko, "external", "CoinGecko") +
+        linkBtn(links.website, "globe", "Website") +
+        linkBtn(links.twitter, "xLogo", "X") +
+      "</div>" +
+      '<p class="fine mono">Mint: ' + shortAddr(d.address) + "</p>" +
+      swapPanelHtml +
+    "</div>" +
     '<div class="sheet-actions">' +
       (!isNativeSol
         ? '<button type="button" id="swap-panel-toggle" class="btn sm">' + svgIcon("swap", "sm") + "Swap in App</button>"
@@ -2788,29 +2816,7 @@ function tokenDetailHtml(d) {
       '<button type="button" id="token-share-btn" class="btn ghost sm" data-share-url="' + esc(blinkUrl) + '" data-share-title="' + esc(shareTitle) + '" data-share-text="' + esc(shareSummary) + '" data-share-msg="Token link copied — paste anywhere (WA, X, Telegram, Discord)">' +
         svgIcon("share", "sm") + "Share Link" +
       "</button>" +
-    "</div>" +
-    swapPanelHtml +
-    '<div class="dl-grid">' +
-      statTile("Price", fmtPrice(d.price_usd)) +
-      statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
-      statTile("Full value (FDV)", fmtUsd(d.fdv_usd), "layers") +
-      statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
-      statTile("Market Cap", fmtUsd(d.market_cap_usd)) +
-      pnlTiles +
-    "</div>" +
-    rwaLine +
-    safetyRows +
-    '<div class="dl-links">' +
-      '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Mint</button>" +
-      '<button type="button" class="dl-link" data-copy-addr="' + esc(blinkUrl) + '" data-copy-msg="Share / Blink link copied">' + svgIcon("bolt", "sm") + "Copy Link</button>" +
-      linkBtn(jupUrl, "swap", "Jupiter") +
-      linkBtn(links.solscan, "external", "Solscan") +
-      linkBtn(links.geckoterminal, "external", "GeckoTerminal") +
-      linkBtn(links.coingecko, "external", "CoinGecko") +
-      linkBtn(links.website, "globe", "Website") +
-      linkBtn(links.twitter, "xLogo", "X") +
-    "</div>" +
-    '<p class="fine mono">Mint: ' + shortAddr(d.address) + "</p>"
+    "</div>"
   );
 }
 
@@ -2836,9 +2842,18 @@ function nftDetailHtml(d) {
     (d.volume_24h_usd != null ? " · 24h Vol " + fmtUsd(d.volume_24h_usd) : "") +
     " on CoinCast";
   return (
-    '<div class="sheet-title">' + name + sym + "</div>" +
-    '<div class="dl-head">' + avatarHtml(d.image, dash(d.name, "?"), "nft big") +
-      '<div class="dl-name"><div class="mpills"><span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT Collection</span></div></div></div>" +
+    '<div class="sheet-scroll">' +
+      '<div class="sheet-title">' + name + sym + "</div>" +
+      '<div class="dl-head">' + avatarHtml(d.image, dash(d.name, "?"), "nft big") +
+        '<div class="dl-name"><div class="mpills"><span class="mpill">' + svgIcon("grid", "sm") + "Solana NFT Collection</span></div></div></div>" +
+      '<div class="dl-grid">' +
+        statTile("Floor Price", fmtUsd(d.floor_price_usd) + (nativeLine ? "<small>" + nativeLine + "</small>" : ""), "tag") +
+        statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
+        statTile("Market Cap", fmtUsd(d.market_cap_usd), "layers") +
+        statTile("Owners", d.owners != null ? fmtCompact(d.owners) : null, "users") +
+        statTile("Total Works", d.total_supply != null ? fmtCompact(d.total_supply) : null, "grid") +
+      "</div>" +
+    "</div>" +
     '<div class="sheet-actions">' +
       '<button type="button" id="watch-toggle" class="btn ghost sm' + (watched ? " is-active" : "") + '">' +
         svgIcon(watched ? "bookmarkFill" : "bookmark", "sm") + (watched ? "Saved" : "Save") +
@@ -2846,16 +2861,7 @@ function nftDetailHtml(d) {
       '<button type="button" id="nft-share-btn" class="btn ghost sm" data-share-url="' + esc(nftShareUrl) + '" data-share-title="' + esc((d.name || "Solana NFT") + " · CoinCast") + '" data-share-text="' + esc(nftShareText) + '" data-share-msg="NFT link copied — paste anywhere to share">' +
         svgIcon("share", "sm") + "Share Link" +
       "</button>" +
-    "</div>" +
-    '<div class="dl-grid">' +
-      statTile("Floor Price", fmtUsd(d.floor_price_usd) + (nativeLine ? "<small>" + nativeLine + "</small>" : ""), "tag") +
-      statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
-      statTile("Market Cap", fmtUsd(d.market_cap_usd), "layers") +
-      statTile("Owners", d.owners != null ? fmtCompact(d.owners) : null, "users") +
-      statTile("Total Works", d.total_supply != null ? fmtCompact(d.total_supply) : null, "grid") +
-    "</div>" +
-    '<div class="dl-links">' +
-      '<a class="dl-link" href="https://www.coingecko.com/en/nft/' + esc(d.id) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko NFT</a>" +
+      '<a class="btn ghost sm" href="https://www.coingecko.com/en/nft/' + esc(d.id) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko</a>" +
     "</div>"
   );
 }
@@ -2923,7 +2929,8 @@ async function openTokenDetail(addr) {
       '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days</div>" +
       '<div class="chart-wrap mini"><canvas id="token-chart-canvas"></canvas></div>' +
       '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
-    $("#sheet-body").appendChild(sec);
+    const slot = $("#sheet-chart-slot") || $(".sheet-scroll") || $("#sheet-body");
+    slot.appendChild(sec);
     requestAnimationFrame(() => drawCandles($("#token-chart-canvas"), pts, { height: 145, padR: 46, showTime: true }));
   }
 }
@@ -2986,10 +2993,32 @@ function coinDetailHtml(d) {
   const linkBtn = (href, icon, txt) =>
     href ? '<a class="dl-link" href="' + esc(href) + '" target="_blank" rel="noopener">' + svgIcon(icon, "sm") + txt + "</a>" : "";
 
+  const extLinks = [
+    linkBtn(links.coingecko, "external", "CoinGecko"),
+    linkBtn(links.website, "globe", "Website"),
+    linkBtn(links.twitter, "xLogo", "X"),
+    linkBtn(links.explorer, "external", "Explorer"),
+  ].filter(Boolean).join("");
+
   return (
-    '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
-    '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
-      '<div class="dl-name"><div class="mpills">' + pills + "</div></div></div>" +
+    '<div class="sheet-scroll">' +
+      '<div class="sheet-title">' + name + ' <span class="t1-sub">' + sym + "</span></div>" +
+      '<div class="dl-head">' + avatarHtml(d.logo, sym, "big") +
+        '<div class="dl-name"><div class="mpills">' + pills + "</div></div></div>" +
+      rangeBar +
+      '<div class="dl-grid">' +
+        statTile("Price", fmtPrice(d.price_usd)) +
+        statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
+        statTile("7d Change", d.change_7d_pct != null ? chip(d.change_7d_pct) : null) +
+        statTile("Market Cap", fmtUsd(d.market_cap_usd), "layers") +
+        statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
+        statTile("Full value (FDV)", fmtUsd(d.fdv_usd)) +
+        statTile("All-Time High", athValue) +
+        statTile("Circulating Supply", supplyVal) +
+      "</div>" +
+      '<div id="sheet-chart-slot"></div>' +
+      (extLinks ? '<div class="dl-links">' + extLinks + "</div>" : "") +
+    "</div>" +
     '<div class="sheet-actions">' +
       (canInspectSolSpl
         ? '<button type="button" class="btn sm" data-gem-addr="' + esc(d.solana_address) + '">' + svgIcon("swap", "sm") + "Solana SPL &amp; Swap</button>"
@@ -3000,24 +3029,6 @@ function coinDetailHtml(d) {
       '<button type="button" id="coin-share-btn" class="btn ghost sm" data-share-url="' + esc(shareUrl) + '" data-share-title="' + esc(shareTitle) + '" data-share-text="' + esc(shareText) + '" data-share-msg="Coin link copied — paste anywhere to share">' +
         svgIcon("share", "sm") + "Share Link" +
       "</button>" +
-    "</div>" +
-    rangeBar +
-    '<div class="dl-grid">' +
-      statTile("Price", fmtPrice(d.price_usd)) +
-      statTile("24h Change", d.change_24h_pct != null ? chip(d.change_24h_pct) : null) +
-      statTile("7d Change", d.change_7d_pct != null ? chip(d.change_7d_pct) : null) +
-      statTile("Market Cap", fmtUsd(d.market_cap_usd), "layers") +
-      statTile("24h Volume", fmtUsd(d.volume_24h_usd), "activity") +
-      statTile("Full value (FDV)", fmtUsd(d.fdv_usd)) +
-      statTile("All-Time High", athValue) +
-      statTile("Circulating Supply", supplyVal) +
-    "</div>" +
-    '<div class="dl-links">' +
-      '<button type="button" class="dl-link" data-copy-addr="' + esc(shareUrl) + '" data-copy-msg="Share link copied">' + svgIcon("copy", "sm") + "Copy Link</button>" +
-      linkBtn(links.coingecko, "external", "CoinGecko") +
-      linkBtn(links.website, "globe", "Website") +
-      linkBtn(links.twitter, "xLogo", "X") +
-      linkBtn(links.explorer, "external", "Explorer") +
     "</div>"
   );
 }
@@ -3054,7 +3065,8 @@ async function openCoinDetail(id) {
       '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days (CoinGecko OHLC)</div>" +
       '<div class="chart-wrap mini"><canvas id="coin-chart-canvas"></canvas></div>' +
       '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
-    $("#sheet-body").appendChild(sec);
+    const slot = $("#sheet-chart-slot") || $(".sheet-scroll") || $("#sheet-body");
+    slot.appendChild(sec);
     requestAnimationFrame(() => drawCandles($("#coin-chart-canvas"), pts, { height: 145, padR: 50, showTime: true }));
   }
 }
@@ -3149,7 +3161,12 @@ function bindEvents() {
       if (panel) {
         panel.hidden = !panel.hidden;
         swapToggleBtn.classList.toggle("is-active", !panel.hidden);
-        if (!panel.hidden) refreshInAppSwapQuote();
+        if (!panel.hidden) {
+          refreshInAppSwapQuote();
+          requestAnimationFrame(() => {
+            panel.scrollIntoView({ behavior: "smooth", block: "end" });
+          });
+        }
       }
       return;
     }

@@ -34,29 +34,33 @@ html, body {
   color-scheme: dark;
 }
 
-#app, .sheet, .wmodal {
+#app, .sheet, .sheet-scroll, .wmodal {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 #app::-webkit-scrollbar,
 .sheet::-webkit-scrollbar,
+.sheet-scroll::-webkit-scrollbar,
 .wmodal::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 #app::-webkit-scrollbar-track,
 .sheet::-webkit-scrollbar-track,
+.sheet-scroll::-webkit-scrollbar-track,
 .wmodal::-webkit-scrollbar-track {
   background: transparent;
 }
 #app::-webkit-scrollbar-thumb,
 .sheet::-webkit-scrollbar-thumb,
+.sheet-scroll::-webkit-scrollbar-thumb,
 .wmodal::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
 }
 #app::-webkit-scrollbar-thumb:hover,
 .sheet::-webkit-scrollbar-thumb:hover,
+.sheet-scroll::-webkit-scrollbar-thumb:hover,
 .wmodal::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
@@ -1818,7 +1822,7 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   transition: opacity 0.25s;
 }
 .sheet-backdrop.show { opacity: 1; }
-.sheet-backdrop[hidden], .sheet[hidden] { display: none; }
+.sheet-backdrop[hidden], .sheet[hidden] { display: none !important; }
 
 .sheet {
   position: fixed;
@@ -1827,11 +1831,13 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   z-index: 100;
   width: 100%;
   max-width: 520px;
-  max-height: 82dvh;
-  overflow-y: auto;
+  max-height: 84dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background:
     radial-gradient(85% 55% at 0% 0%, rgba(255, 255, 255, 0.06), transparent 56%),
-    linear-gradient(165deg, rgba(16, 21, 33, 0.92) 0%, rgba(10, 14, 23, 0.96) 100%);
+    linear-gradient(165deg, rgba(16, 21, 33, 0.94) 0%, rgba(10, 14, 23, 0.98) 100%);
   -webkit-backdrop-filter: blur(30px) saturate(125%);
   backdrop-filter: blur(30px) saturate(125%);
   border: none;
@@ -1839,11 +1845,26 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.18) inset,
     0 -22px 56px rgba(0, 0, 0, 0.72);
-  padding: 10px 18px calc(18px + env(safe-area-inset-bottom));
+  padding: 10px 0 0;
   transform: translate(-50%, 100%);
   transition: transform 0.4s var(--spring);
 }
 .sheet.show { transform: translate(-50%, 0); }
+
+.sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 18px 14px;
+}
 
 .sheet-grab {
   width: 36px;
@@ -1965,13 +1986,26 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   color: #ffffff;
 }
 
-/* Safety Verdict Banner & Sheet Actions */
+/* Safety Verdict Banner & Bottom Sheet CTA Dock */
 .sheet-actions {
+  flex: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 8px;
+  padding: 12px 18px calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 12, 20, 0.78);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.sheet-actions > .btn,
+.sheet-actions > a.btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .btn.is-active {
@@ -2076,11 +2110,11 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
 
 /* In-App Jupiter Swap Panel */
 .swap-panel {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 16px;
   padding: 12px;
-  margin-bottom: 12px;
+  margin-top: 12px;
 }
 .swap-panel[hidden] { display: none; }
 .swap-head {
