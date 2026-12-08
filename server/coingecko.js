@@ -482,26 +482,65 @@ async function getPortfolio(address) {
 const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC']);
 const MAX_TOKENS = 25;
 const SOLANA_MINT_MAP_TTL_MS = 6 * 3_600_000;
+const PLATFORM_COLD_WAIT_MS = 1_500;
+
+const SEED_SOLANA_MINTS = [
+  ['solana', 'So11111111111111111111111111111111111111112'],
+  ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
+  ['tether', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'],
+  ['usd-coin', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+  ['bonk', 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'],
+  ['jupiter-exchange-solana', 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'],
+  ['pump-fun', 'pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn'],
+  ['render-token', 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof'],
+  ['dogwifcoin', 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'],
+  ['raydium', '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R'],
+  ['pyth-network', 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3'],
+  ['jito-governance-token', 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL'],
+  ['official-trump', '6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN'],
+  ['pudgy-penguins', '2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv'],
+  ['popcat', '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr'],
+  ['grass', 'Grass7B4RdKfBCjTKgSqnXkqjwiGvQyFbuSCUJr3XXjs'],
+  ['paypal-usd', '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo'],
+  ['usds', 'USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA'],
+  ['chainlink', 'CWE8jPTUYhdCTZYWPTe1o5DFqfdjzWKc9WKz6rSjQUdG'],
+];
+
+const SEED_SOLANA_NATIVE = [
+  'solana',
+  'wrapped-solana',
+  'bonk',
+  'jupiter-exchange-solana',
+  'pump-fun',
+  'render-token',
+  'dogwifcoin',
+  'raydium',
+  'pyth-network',
+  'jito-governance-token',
+  'official-trump',
+  'pudgy-penguins',
+  'popcat',
+  'grass',
+  'helium',
+  'fartcoin',
+];
+
 let solanaMintMapState = { map: null, nativeSet: null, expiresAt: 0, pending: null };
 
-async function getSolanaPlatformData() {
-  const now = Date.now();
-  if (solanaMintMapState.map && now < solanaMintMapState.expiresAt) {
-    return { map: solanaMintMapState.map, nativeSet: solanaMintMapState.nativeSet };
-  }
-  if (solanaMintMapState.pending) return solanaMintMapState.pending;
+function buildSeedPlatformData() {
+  return {
+    map: new Map(SEED_SOLANA_MINTS),
+    nativeSet: new Set(SEED_SOLANA_NATIVE),
+  };
+}
 
-  const fallbackMap = () => new Map([
-    ['solana', 'So11111111111111111111111111111111111111112'],
-    ['wrapped-solana', 'So11111111111111111111111111111111111111112'],
-  ]);
-  const fallbackNative = () => new Set(['solana', 'wrapped-solana']);
+function refreshSolanaPlatformData() {
+  if (solanaMintMapState.pending) return solanaMintMapState.pending;
 
   solanaMintMapState.pending = (async () => {
     try {
       const list = await coinsListWithPlatform();
-      const map = fallbackMap();
-      const nativeSet = fallbackNative();
+      const { map, nativeSet } = buildSeedPlatformData();
       if (Array.isArray(list)) {
         for (const item of list) {
           const platforms = item?.platforms;
@@ -517,14 +556,34 @@ async function getSolanaPlatformData() {
       return { map, nativeSet };
     } catch {
       solanaMintMapState.pending = null;
-      return {
-        map: solanaMintMapState.map || fallbackMap(),
-        nativeSet: solanaMintMapState.nativeSet || fallbackNative(),
-      };
+      if (solanaMintMapState.map) {
+        return { map: solanaMintMapState.map, nativeSet: solanaMintMapState.nativeSet };
+      }
+      return buildSeedPlatformData();
     }
   })();
 
   return solanaMintMapState.pending;
+}
+
+async function getSolanaPlatformData() {
+  const now = Date.now();
+  if (solanaMintMapState.map) {
+    // Stale-while-revalidate: never block user requests on 6h refresh of the 17k-coin platform list
+    if (now >= solanaMintMapState.expiresAt && !solanaMintMapState.pending) {
+      refreshSolanaPlatformData();
+    }
+    return { map: solanaMintMapState.map, nativeSet: solanaMintMapState.nativeSet };
+  }
+
+  const refreshPromise = refreshSolanaPlatformData();
+  const timed = await Promise.race([
+    refreshPromise,
+    sleep(PLATFORM_COLD_WAIT_MS).then(() => null),
+  ]);
+  return timed || (solanaMintMapState.map
+    ? { map: solanaMintMapState.map, nativeSet: solanaMintMapState.nativeSet }
+    : buildSeedPlatformData());
 }
 
 async function getSolanaMintMap() {
@@ -1651,6 +1710,7 @@ async function getHealth(cacheStats) {
 
 module.exports = {
   UpstreamError,
+  warmSolanaPlatformData: refreshSolanaPlatformData,
   getPortfolio,
   getVolume,
   getGlobalMarket,

@@ -575,6 +575,8 @@ canvas.starfield {
 }
 
 .scope-switch {
+  position: relative;
+  z-index: 2;
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;

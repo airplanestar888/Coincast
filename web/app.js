@@ -1314,6 +1314,7 @@ const marketExpanded = {
 };
 let lastMarketState = null;
 let lastGlobalMarketState = null;
+let marketLoadSeq = 0;
 
 function marketScopeBarHtml(scope) {
   const isSol = scope !== "global";
@@ -1528,13 +1529,24 @@ function renderGlobalMarketCards(gm) {
 
 async function loadMarket() {
   const root = $("#market-root");
-  if (state.marketScope === "global") {
-    if (!lastGlobalMarketState) placeholderIfEmpty(root, 4);
-    const gm = await ep("globalMarket", "/api/market/global", 20000);
+  if (!root) return;
+  const targetScope = state.marketScope === "global" ? "global" : "solana";
+  const seq = ++marketLoadSeq;
+
+  if (targetScope === "global") {
+    if (lastGlobalMarketState) {
+      renderGlobalMarketCards(lastGlobalMarketState);
+    } else {
+      root.innerHTML = marketScopeBarHtml("global") + skeletonCards(4);
+    }
+    const gm = await ep("globalMarket", "/api/market/global", 25000);
+    if (seq !== marketLoadSeq || state.marketScope !== "global") return;
     if (!gm) {
-      root.innerHTML = marketScopeBarHtml("global") + viewErrorHtml(
-        "Global market data is not available right now — check that the backend server is running.",
-      );
+      if (!lastGlobalMarketState) {
+        root.innerHTML = marketScopeBarHtml("global") + viewErrorHtml(
+          "Global market data is not available right now — check that the backend server is running.",
+        );
+      }
       dismissSplash();
       return;
     }
@@ -1544,17 +1556,24 @@ async function loadMarket() {
     return;
   }
 
-  if (!lastMarketState) placeholderIfEmpty(root, 4);
+  if (lastMarketState) {
+    renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+  } else {
+    root.innerHTML = marketScopeBarHtml("solana") + skeletonCards(4);
+  }
   const [v, g, n] = await Promise.all([
     ep("volume", "/api/volume", 15000),
     ep("gems", "/api/gems", 25000),
     ep("nfts", "/api/nfts", 15000),
   ]);
+  if (seq !== marketLoadSeq || state.marketScope !== "solana") return;
 
   if (!v) {
-    root.innerHTML = marketScopeBarHtml("solana") + viewErrorHtml(
-      "Market data is not available right now — check that the backend server is running.",
-    );
+    if (!lastMarketState) {
+      root.innerHTML = marketScopeBarHtml("solana") + viewErrorHtml(
+        "Market data is not available right now — check that the backend server is running.",
+      );
+    }
     dismissSplash();
     return;
   }
@@ -1564,6 +1583,13 @@ async function loadMarket() {
   lastMarketState = { v, gemsAll, nftsAll };
   renderMarketCards(v, gemsAll, nftsAll);
   dismissSplash();
+
+  // Warm global market in the background so switching to All Market is instant
+  if (!lastGlobalMarketState) {
+    ep("globalMarket", "/api/market/global", 25000).then((gm) => {
+      if (gm) lastGlobalMarketState = gm;
+    });
+  }
 }
 
 /* ---------------- PORTFOLIO (Wallet Radar) ---------------- */

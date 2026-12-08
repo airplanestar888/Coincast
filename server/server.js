@@ -549,6 +549,9 @@ app.use((err, req, res, next) => {
 
 function boot() {
   const keyPresent = Boolean(process.env.COINGECKO_API_KEY);
+  if (keyPresent && typeof cg.warmSolanaPlatformData === 'function') {
+    cg.warmSolanaPlatformData().catch(() => {});
+  }
   const server = app.listen(PORT, HOST, () => {
     console.log(`COINCAST backend listening on http://localhost:${PORT}`);
     console.log(`  CoinGecko key: ${keyPresent ? 'loaded from environment' : 'MISSING — set COINGECKO_API_KEY in .env'}`);
