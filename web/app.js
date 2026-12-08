@@ -1662,7 +1662,7 @@ function portfolioFormHtml() {
   return (
     '<section class="card span-12">' +
       '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
-      '<p class="desc">Connect Phantom, Solflare, Backpack, or OKX — or paste any Solana wallet address to inspect balances, PnL, tokenized stocks (RWA), and on-chain red flags.</p>' +
+      '<p class="desc">Connect a wallet or paste any Solana address to inspect balances, PnL, RWA &amp; safety.</p>' +
       '<form id="wallet-form" autocomplete="off">' +
         '<div class="cmdbar">' +
           '<span class="cmdbar-ico" aria-hidden="true">' + svgIcon("radar", "md") + "</span>" +
