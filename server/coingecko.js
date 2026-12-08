@@ -317,6 +317,8 @@ function validImageUrl(...candidates) {
   return null;
 }
 
+const SOLANA_ICON_URL = 'https://coin-images.coingecko.com/coins/images/4128/large/solana.png';
+
 /** Indexes a GeckoTerminal `included` array so pools can be joined to tokens. */
 function indexIncluded(included) {
   const map = new Map();
@@ -455,6 +457,11 @@ async function getPortfolio(address) {
       token_address: token.address ?? null,
       token_type: token.token_type ?? null,
       coingecko_id: token.coingecko_coin_id ?? null,
+      image:
+        token.address === '11111111111111111111111111111111' ||
+        token.address === 'So11111111111111111111111111111111111111112'
+          ? SOLANA_ICON_URL
+          : validImageUrl(token.image_url, token.logo),
       balance: num(token.balance),
       price_usd: num(token.price_usd),
       value_usd: num(token.value_usd),
@@ -1159,7 +1166,10 @@ function shapeTokenSafety(attrs, address) {
     address,
     symbol: attrs.symbol ?? null,
     name: attrs.name ?? null,
-    image: attrs.image_url ?? null,
+    image:
+      address === NATIVE_SOL_SYSTEM || address === WRAPPED_SOL_MINT
+        ? SOLANA_ICON_URL
+        : validImageUrl(attrs.image_url),
     gt_score: num(attrs.gt_score),
     gt_verified: Boolean(attrs.gt_verified),
     is_honeypot: isFlagYes(attrs.is_honeypot),
@@ -1317,6 +1327,20 @@ async function getTokensMulti(addresses) {
       }
     } catch {
       // Non-fatal: still return token market figures if CoinGecko markets fallback fails
+    }
+  }
+
+  // Mirror Wrapped SOL back onto the Native SOL system address when requested by wallet holdings / watchlist
+  if (addresses.includes(NATIVE_SOL_SYSTEM) && !tokens.some((t) => t.address === NATIVE_SOL_SYSTEM)) {
+    const wsol = tokens.find((t) => t.address === WRAPPED_SOL_MINT);
+    if (wsol) {
+      tokens.push({
+        ...wsol,
+        address: NATIVE_SOL_SYSTEM,
+        name: 'Solana',
+        coingecko_id: 'solana',
+        image: wsol.image || SOLANA_ICON_URL,
+      });
     }
   }
 

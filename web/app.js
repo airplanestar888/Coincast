@@ -530,10 +530,19 @@ function safetyBadgeList(safe) {
   return out;
 }
 
+const NATIVE_SOL_ADDR = "11111111111111111111111111111111";
+const WRAPPED_SOL_ADDR = "So11111111111111111111111111111111111111112";
+const SOLANA_LOGO_FALLBACK = "https://coin-images.coingecko.com/coins/images/4128/large/solana.png";
+
 function holdingRow(h, ctx) {
   const sym = dash(h.token || h.symbol, "–");
   const addr = h.token_address || h.address || "";
-  const img = (ctx && ctx.imgByAddr && ctx.imgByAddr[addr]) || h.image;
+  const isSolMint = addr === NATIVE_SOL_ADDR || addr === WRAPPED_SOL_ADDR || h.token_type === "native";
+  const img = (ctx && ctx.imgByAddr && ctx.imgByAddr[addr]) ||
+    h.image ||
+    (isSolMint
+      ? ((ctx && ctx.imgByAddr && (ctx.imgByAddr[WRAPPED_SOL_ADDR] || ctx.imgByAddr[NATIVE_SOL_ADDR])) || SOLANA_LOGO_FALLBACK)
+      : null);
   const badges = [];
   const safe = ctx && ctx.safetyByAddr && ctx.safetyByAddr[addr];
   badges.push(...safetyBadgeList(safe));
@@ -1060,20 +1069,29 @@ function solMonoSvgHtml() {
   "</svg>";
 }
 
-function solMarkHtml() {
-  return '<span class="panel-mark" aria-hidden="true">' + solMonoSvgHtml() + "</span>";
+function solSvgHtml(gradId, stops = ["#9945FF", "#19FB9B", "#00D1FF"]) {
+  return '<svg viewBox="0 0 24 24" fill="none">' +
+    '<defs><linearGradient id="' + gradId + '" x1="0" y1="1" x2="1" y2="0">' +
+      '<stop offset="0%" stop-color="' + stops[0] + '"/><stop offset="52%" stop-color="' + stops[1] + '"/><stop offset="100%" stop-color="' + stops[2] + '"/>' +
+    "</linearGradient></defs>" +
+    '<path d="M6.5 6h13l-2.3 2.5h-13L6.5 6Zm-2.3 4.8h13l2.3 2.5h-13l-2.3-2.5Zm2.3 4.7h13l-2.3 2.5h-13l2.3-2.5Z" fill="url(#' + gradId + ')"/>' +
+  "</svg>";
 }
 
-function solWatermarkHtml() {
-  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solMonoSvgHtml() + "</span>";
+function solMarkHtml(uid = "def") {
+  return '<span class="sol-mark" aria-hidden="true">' + solSvgHtml("solg-" + uid) + "</span>";
 }
 
-function cgMarkHtml(iconName = "globe") {
-  return panelMarkHtml(iconName);
+function solWatermarkHtml(uid = "def") {
+  return '<span class="card-wm card-wm-sol" aria-hidden="true">' + solSvgHtml("solwm-" + uid) + "</span>";
+}
+
+function cgMarkHtml() {
+  return '<span class="cg-mark" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
 }
 
 function cgWatermarkHtml() {
-  return "";
+  return '<span class="card-wm card-wm-cg" aria-hidden="true"><img src="/coingecko-logo.png" alt=""></span>';
 }
 
 function panelMarkHtml(iconName) {
@@ -1240,6 +1258,9 @@ async function refreshWatchlistBox(backgroundOnly = false) {
   if (multi && Array.isArray(multi.tokens)) {
     for (const t of multi.tokens) {
       if (t.address) liveByKey[t.address] = t;
+      if (t.address === WRAPPED_SOL_ADDR && !liveByKey[NATIVE_SOL_ADDR]) {
+        liveByKey[NATIVE_SOL_ADDR] = { ...t, address: NATIVE_SOL_ADDR, name: "Solana" };
+      }
     }
   }
   if (coinsLive && Array.isArray(coinsLive.coins)) {
@@ -1345,7 +1366,7 @@ function marketScopeBarHtml(scope) {
     '<div class="market-scope-bar span-12">' +
       '<div class="scope-switch" role="tablist" aria-label="Select market scope">' +
         '<button type="button" role="tab" class="scope-btn' + (isSol ? " is-active" : "") + '" data-market-scope="solana" aria-selected="' + (isSol ? "true" : "false") + '">' +
-          '<span class="scope-sol-ico" aria-hidden="true">' + solMonoSvgHtml() + "</span>" +
+          '<span class="scope-sol-ico" aria-hidden="true">' + solSvgHtml("scope-sol") + "</span>" +
           '<span>Solana</span>' +
           '<span class="scope-pill is-sol">Spotlight</span>' +
         "</button>" +
@@ -1769,7 +1790,7 @@ function portfolioResultHtml(d, extra) {
     : '<div class="rows">' + visibleHoldings.map((h) => holdingRow(h, extra)).join("") + "</div>" +
       (dustHoldings.length && mainHoldings.length
         ? '<button type="button" id="toggle-dust" class="btn ghost sm dust-toggle">' +
-          (showDustHoldings ? "Hide " + dustHoldings.length + " dust / low-liquidity tokens" : "Show " + dustHoldings.length + " more (dust <$1 or low liquidity)") +
+          (showDustHoldings ? "Show less" : "Show more") +
           "</button>"
         : "");
 
@@ -1800,7 +1821,6 @@ function portfolioResultHtml(d, extra) {
     '<section class="card span-12">' +
       '<div class="card-head"><h2>' + panelMarkHtml("coins", "blue") + 'Holdings</h2><span class="head-badge">7d chart · safety</span></div>' +
       holdingsBody +
-      (d.note ? '<p class="fine">' + esc(d.note) + "</p>" : "") +
     "</section>"
   );
 }
@@ -1855,17 +1875,34 @@ async function loadPortfolioView() {
   const pnl = pnlLive && pnlLive.tokens ? pnlLive : null;
   const safety = safetyLive && safetyLive.checked ? safetyLive : null;
 
-  const holdingAddrs = (data.holdings || [])
-    .map((h) => h.token_address || h.address)
-    .filter(Boolean)
-    .slice(0, 30);
-  const multiLive = holdingAddrs.length
-    ? await fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(holdingAddrs.join(",")), 20000)
-    : null;
-  const imgByAddr = {};
-  if (multiLive && Array.isArray(multiLive.tokens)) {
-    for (const t of multiLive.tokens) {
-      if (t.address && t.image) imgByAddr[t.address] = t.image;
+  const holdingAddrs = [...new Set(
+    (data.holdings || [])
+      .map((h) => h.token_address || h.address)
+      .filter(Boolean),
+  )];
+  const addrChunks = [];
+  for (let i = 0; i < holdingAddrs.length; i += 30) {
+    addrChunks.push(holdingAddrs.slice(i, i + 30));
+  }
+  const multiBatches = addrChunks.length
+    ? await Promise.all(
+        addrChunks.map((chunk) =>
+          fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(chunk.join(",")), 20000),
+        ),
+      )
+    : [];
+  const imgByAddr = {
+    [NATIVE_SOL_ADDR]: SOLANA_LOGO_FALLBACK,
+    [WRAPPED_SOL_ADDR]: SOLANA_LOGO_FALLBACK,
+  };
+  for (const batch of multiBatches) {
+    if (batch && Array.isArray(batch.tokens)) {
+      for (const t of batch.tokens) {
+        if (t.address && t.image) {
+          imgByAddr[t.address] = t.image;
+          if (t.address === WRAPPED_SOL_ADDR) imgByAddr[NATIVE_SOL_ADDR] = t.image;
+        }
+      }
     }
   }
 
@@ -1996,7 +2033,7 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
   const cw = Math.max(3, Math.min(9, slot * 0.56));
   const dec = max >= 100 ? 1 : max >= 1 ? 2 : max >= 0.01 ? 4 : 6;
 
-  ctx.font = "10px 'JetBrains Mono', monospace";
+  ctx.font = "10px 'Geist Mono', monospace";
   ctx.textAlign = "left";
   for (let g = 0; g <= 3; g++) {
     const val = min + (range * g) / 3;
@@ -2098,9 +2135,8 @@ async function loadAlertsView() {
       '<div class="chart-stats" id="chart-stats"></div>' +
     "</section>" +
 
-    '<section class="card card-coingecko span-5">' +
-      cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
+    '<section class="card span-5">' +
+      '<div class="card-head"><h2>' + panelMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
       '<p class="desc">Signals summarize observed momentum and liquidity turnover from the last 24 hours:</p>' +
       '<ul class="sig-types">' +
         "<li>" + SIG_TAG.momentum[0] + " steady multi-hour buying &amp; selling</li>" +
@@ -3485,7 +3521,315 @@ function applyHashRoute(forceLoad = false) {
   return false;
 }
 
-/* ---------------- Living Cosmic Starfield Engine ---------------- */
+/* ---------------- Living Cosmic Starfield + WebGL2 Liquid Glass Engine ---------------- */
+
+function createLiquidGlassRenderer(starCanvas) {
+  const glCanvas = document.createElement("canvas");
+  const gl = glCanvas.getContext("webgl2", {
+    alpha: true,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: false,
+  });
+  if (!gl) return null;
+
+  const vsSrc = `#version 300 es
+    in vec2 aPos;
+    void main() {
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  // Verbatim Night-Mode GlassCard Shader (bilalgursen/liquid-glass CARD_OPTICS + DARK):
+  // - Pure neutral #282828 (rgb(40,40,40)) at 62% tint over #101012 neutral charcoal (0% navy blue, 0% top white fog)
+  // - Exact radial rim pinch: 6.5% viewport pull inward with (1 - |d| / (0.7 * half))^12 falloff so light folds sharply in the 6-12px inner bevel
+  // - Verbatim 3-stage inner optical bevel darkening (innerBand + deepBand + Gaussian ring) + curved perimeter mirror
+  // - Continuous 360-degree razor ~0.95px white rim (38-45%) + 0.15px black outer edge trim
+  const fsSrc = `#version 300 es
+    precision highp float;
+    uniform sampler2D uBackdrop;
+    uniform vec2 uViewCss;
+    uniform vec2 uCardOrigin;
+    uniform vec2 uHalf;
+    uniform vec2 uOutPx;
+    uniform float uRadius;
+    uniform float uDpr;
+    uniform float uStarDpr;
+    uniform vec3 uTintColor;
+    uniform float uTintAlpha;
+    out vec4 outColor;
+
+    float roundRect(vec2 p, vec2 b, float r) {
+      vec2 q = abs(p) - b + r;
+      return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
+    vec2 shapeDir(vec2 p) {
+      float e = 1.0;
+      float d0 = roundRect(p, uHalf, uRadius);
+      float dx = roundRect(p + vec2(e, 0.0), uHalf, uRadius) - d0;
+      float dy = roundRect(p + vec2(0.0, e), uHalf, uRadius) - d0;
+      return normalize(vec2(dx, dy) + vec2(1e-5));
+    }
+
+    float radialRatio(float d) {
+      float depth = max(min(uHalf.x, uHalf.y) * 0.7, 1.0);
+      return clamp(1.0 - abs(d) / depth, 0.0, 1.0);
+    }
+
+    vec2 radialBend(vec2 q, float d) {
+      float k = pow(radialRatio(d), 12.0) * smoothstep(1.5, -0.5, d);
+      return -q / max(length(q), 1e-4) * k * (0.068 * uViewCss);
+    }
+
+    vec3 sampleBackdrop(vec2 screenCss, float lod) {
+      vec2 uv = clamp(screenCss / max(uViewCss, vec2(1.0)), vec2(0.001), vec2(0.999));
+      return textureLod(uBackdrop, uv, lod).rgb;
+    }
+
+    vec3 frostedRadial(vec2 q, float dq, float sigma) {
+      float lod = max(log2(sigma * 0.8 * uStarDpr) - 0.5, 0.0);
+      vec2 centerScreen = uCardOrigin + uHalf;
+      vec3 sum = vec3(0.0);
+      float total = 0.0;
+      for (int i = 0; i < 24; i++) {
+        float f = float(i) + 0.5;
+        float r = sqrt(f / 24.0) * 2.5 * sigma;
+        float a = f * 2.39996323;
+        vec2 t = q + r * vec2(cos(a), sin(a));
+        float dt = roundRect(t, uHalf, uRadius);
+        float w = exp(-0.5 * r * r / (sigma * sigma)) * step(dt, 0.0);
+        sum += sampleBackdrop(centerScreen + t + radialBend(t, dt), lod) * w;
+        total += w;
+      }
+      return total > 1e-4
+        ? sum / total
+        : sampleBackdrop(centerScreen + q + radialBend(q, dq), lod);
+    }
+
+    float dim(float k) { return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2); }
+
+    void main() {
+      vec2 cardCss = vec2(gl_FragCoord.x, uOutPx.y - gl_FragCoord.y) / uDpr;
+      vec2 local = cardCss - uHalf;
+      float dist = roundRect(local, uHalf, uRadius);
+      float aa = max(fwidth(dist), 0.55 / uDpr);
+      float mask = 1.0 - smoothstep(-aa, aa, dist);
+      if (mask <= 0.001) {
+        outColor = vec4(0.0);
+        return;
+      }
+
+      // Frosted radial lens + 1.65x vibrancy so green & purple starlight glows richly through the transparent glass
+      vec3 glass = frostedRadial(local, dist, 3.4);
+      float luma = dot(glass, vec3(0.2126, 0.7152, 0.0722));
+      glass = max(mix(vec3(luma), glass, 1.65), 0.0);
+
+      // Verbatim top reflection darkening BEFORE pure neutral #282828 62% tint (zero white fog!)
+      float ny = local.y / max(uHalf.y, 1.0);
+      float nx = local.x / max(uHalf.x, 1.0);
+      float top = (1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * 0.08 + 0.03;
+      glass *= pow(clamp(1.0 - vec3(1.0, 1.0, 0.78) * top, 0.0, 1.0), vec3(1.0 / 2.2));
+      glass = mix(glass, uTintColor, uTintAlpha);
+
+      // Verbatim 3-stage inner bevel shading (creates the convex lens ring right inside the 1px rim)
+      vec2 dir = shapeDir(local);
+      float bevel = 26.0;
+      float inner = 0.065;
+      float up = clamp(-dir.y, 0.0, 1.0);
+      float right = clamp(dir.x, 0.0, 1.0);
+      float left = clamp(-dir.x, 0.0, 1.0);
+      float down = clamp(dir.y, 0.0, 1.0);
+      float innerBand = smoothstep(bevel * -0.19, bevel * -0.024, dist);
+      glass *= dim(1.0 - innerBand * (up + left * 0.6 + right * 0.3 + down * 0.15) * inner * 2.2);
+      float deepBand = smoothstep(bevel * -0.73, bevel * -0.13, dist);
+      glass *= dim(1.0 - deepBand * left * inner * 1.8);
+      float hx = (dist + bevel * 0.45) / (bevel * 0.26);
+      float ring = exp(-hx * hx);
+      glass *= dim(1.0 - ring * (right * 0.9 + up * 0.5 + left * 0.4 + down * 0.3) * inner * 1.5);
+
+      // Curved Bevel Mirror: reflects vivid shapes outside/under the rim onto the 10px bevel & 1px rim
+      vec2 centerScreen = uCardOrigin + uHalf;
+      float into = clamp(-dist / 14.0, 0.0, 1.0);
+      vec3 seen = (
+        sampleBackdrop(centerScreen + local + dir * mix(18.0, 4.0, into), 1.4) * 0.5 +
+        sampleBackdrop(centerScreen + local + dir * mix(34.0, 8.0, into), 2.0) * 0.5
+      );
+      vec3 surfaceCol = vec3(16.0 / 255.0);
+      vec3 differs = max(seen - surfaceCol * 1.35, vec3(0.0));
+      float dLuma = dot(differs, vec3(0.2126, 0.7152, 0.0722));
+      vec3 vividDiff = max(mix(vec3(dLuma), differs, 1.65), 0.0);
+      float mirrorBand = pow(1.0 - into, 2.4) * smoothstep(0.0, 1.8, -dist);
+      glass += vividDiff * mirrorBand * 0.72;
+
+      // Continuous 360-degree razor ~0.95px rim line (white 45% + reflected hue, intact on ALL 4 sides!)
+      float rimMask = smoothstep(-0.95 - aa, -0.95 + aa, dist);
+      vec3 rimCol = clamp(vec3(1.0) + vividDiff * 1.8, 0.0, 1.0);
+      float rimAlpha = clamp(0.45 + dLuma * 0.45, 0.0, 0.84);
+      glass = mix(glass, rimCol, rimMask * rimAlpha);
+
+      // Faint 0.15px black outer edge trim (17% alpha)
+      float outMask = smoothstep(-0.15 - aa, -0.15 + aa, dist);
+      glass = mix(glass, vec3(0.0), outMask * 0.17);
+
+      vec3 c = clamp(glass, 0.0, 1.0);
+      outColor = vec4(c * mask, mask);
+    }
+  `;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+
+  const vs = compile(gl.VERTEX_SHADER, vsSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) return null;
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  gl.useProgram(prog);
+
+  const quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  const uLoc = {
+    backdrop: gl.getUniformLocation(prog, "uBackdrop"),
+    viewCss: gl.getUniformLocation(prog, "uViewCss"),
+    cardOrigin: gl.getUniformLocation(prog, "uCardOrigin"),
+    half: gl.getUniformLocation(prog, "uHalf"),
+    outPx: gl.getUniformLocation(prog, "uOutPx"),
+    radius: gl.getUniformLocation(prog, "uRadius"),
+    dpr: gl.getUniformLocation(prog, "uDpr"),
+    starDpr: gl.getUniformLocation(prog, "uStarDpr"),
+    tintColor: gl.getUniformLocation(prog, "uTintColor"),
+    tintAlpha: gl.getUniformLocation(prog, "uTintAlpha"),
+  };
+  gl.uniform1i(uLoc.backdrop, 0);
+
+  let glW = 0;
+  let glH = 0;
+  let contextLost = false;
+  let hasUploadedBackdrop = false;
+  let pendingUpload = false;
+  glCanvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    contextLost = true;
+  });
+
+  function ensureSurfaceCanvas(host) {
+    let c = host.firstElementChild;
+    if (!c || !c.classList || !c.classList.contains("lg-canvas")) {
+      c = document.createElement("canvas");
+      c.className = "lg-canvas";
+      c.setAttribute("aria-hidden", "true");
+      host.insertBefore(c, host.firstChild);
+    }
+    return c;
+  }
+
+  function tintForCard() {
+    // Transparent smoked neutral charcoal #262626 at 54% so green & purple stars shine softly through every glass panel
+    return [38 / 255, 38 / 255, 38 / 255, 0.54];
+  }
+
+  return {
+    render(viewW, viewH, starDpr, uploadBackdrop) {
+      if (contextLost || !starCanvas.width || !starCanvas.height) return;
+      if (uploadBackdrop) pendingUpload = true;
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      if (pendingUpload || !hasUploadedBackdrop) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, starCanvas);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        hasUploadedBackdrop = true;
+        pendingUpload = false;
+      }
+
+      const hosts = document.querySelectorAll(".view.active .card:not(.is-loading), .view.active .market-scope-bar, .tabbar");
+      if (!hosts.length) return;
+
+      const baseDpr = Math.min(window.devicePixelRatio || 1, 1.65);
+      gl.uniform2f(uLoc.viewCss, viewW, viewH);
+      gl.uniform1f(uLoc.starDpr, starDpr);
+
+      for (let i = 0; i < hosts.length; i++) {
+        const host = hosts[i];
+        const rect = host.getBoundingClientRect();
+        if (rect.width < 8 || rect.height < 8 || rect.bottom < -24 || rect.top > viewH + 24) continue;
+
+        const maxDim = Math.max(rect.width * baseDpr, rect.height * baseDpr);
+        const effDpr = maxDim > 3072 ? baseDpr * (3072 / maxDim) : baseDpr;
+        const outW = Math.max(2, Math.round(rect.width * effDpr));
+        const outH = Math.max(2, Math.round(rect.height * effDpr));
+        if (outW > glW || outH > glH) {
+          glW = Math.max(glW, outW);
+          glH = Math.max(glH, outH);
+          glCanvas.width = glW;
+          glCanvas.height = glH;
+        }
+
+        const radius = host.classList.contains("tabbar")
+          ? rect.height * 0.5
+          : (host.classList.contains("market-scope-bar") ? 22 : 28);
+        const clampedR = Math.min(radius, rect.width * 0.5, rect.height * 0.5);
+        const [tr, tg, tb, ta] = tintForCard(host);
+
+        gl.viewport(0, 0, outW, outH);
+        gl.scissor(0, 0, outW, outH);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.uniform1f(uLoc.dpr, effDpr);
+        gl.uniform2f(uLoc.cardOrigin, rect.left, rect.top);
+        gl.uniform2f(uLoc.half, rect.width * 0.5, rect.height * 0.5);
+        gl.uniform2f(uLoc.outPx, outW, outH);
+        gl.uniform1f(uLoc.radius, clampedR);
+        gl.uniform3f(uLoc.tintColor, tr, tg, tb);
+        gl.uniform1f(uLoc.tintAlpha, ta);
+
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        const surf = ensureSurfaceCanvas(host);
+        if (surf.width !== outW || surf.height !== outH) {
+          surf.width = outW;
+          surf.height = outH;
+        }
+        const c2d = surf.getContext("2d");
+        if (c2d) {
+          c2d.clearRect(0, 0, outW, outH);
+          c2d.drawImage(glCanvas, 0, glH - outH, outW, outH, 0, 0, outW, outH);
+          if (host.dataset.lgReady !== "1") host.dataset.lgReady = "1";
+        }
+      }
+    },
+  };
+}
 
 function initStarfield() {
   const canvas = document.getElementById("starfield");
@@ -3493,45 +3837,54 @@ function initStarfield() {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  const liquidGlass = createLiquidGlassRenderer(canvas);
+
+  // Night sky palette: Emerald/Mint Green & Amethyst/Solana Purple stars (+ subtle silver-white pinpoints)
   const STAR_PALETTE = [
-    [255, 255, 255],
-    [241, 245, 249],
-    [226, 232, 240],
-    [203, 213, 225],
+    { rgb: [25, 251, 155], core: [209, 250, 229], colored: true },  // Solana Mint Green
+    { rgb: [168, 85, 247], core: [243, 232, 255], colored: true },  // Vivid Amethyst Purple
+    { rgb: [74, 222, 128], core: [220, 252, 231], colored: true },  // Leaf / Gecko Emerald Green
+    { rgb: [153, 69, 255], core: [237, 233, 254], colored: true },  // Solana Royal Purple
+    { rgb: [52, 211, 153], core: [209, 250, 229], colored: true },  // Soft Jade Green
+    { rgb: [192, 132, 252], core: [250, 245, 255], colored: true }, // Soft Violet-Lavender
+    { rgb: [241, 245, 249], core: [255, 255, 255], colored: false } // Crisp Night Silver Pinpoint
   ];
 
   let w = 0;
   let h = 0;
   let dpr = 1;
   let stars = [];
-  let meteor = null;
-  let nextMeteorAt = performance.now() + 3800;
   let rafId = 0;
   let lastTs = performance.now();
   let scrollY = 0;
+  let scrollRaf = 0;
 
   function buildStars() {
-    const count = Math.min(155, Math.max(76, Math.round((w * h) / 8800)));
+    const count = Math.min(138, Math.max(76, Math.round((w * h) / 10200)));
     stars = Array.from({ length: count }, (_, i) => {
-      const tier = i % 10 === 0 ? 2 : (i % 3 === 0 ? 1 : 0);
-      const r = tier === 2
-        ? 1.45 + Math.random() * 0.80
-        : tier === 1
-          ? 0.92 + Math.random() * 0.55
-          : 0.48 + Math.random() * 0.42;
-      const rgb = STAR_PALETTE[Math.floor(Math.random() * STAR_PALETTE.length)];
-      const speed = (0.045 + tier * 0.055 + Math.random() * 0.04);
+      const pal = STAR_PALETTE[i % STAR_PALETTE.length];
+      const tier = i % 7 === 0 ? 2 : (i % 3 === 0 ? 1 : 0);
+      const r = pal.colored
+        ? (tier === 2 ? 1.85 + Math.random() * 0.85 : tier === 1 ? 1.25 + Math.random() * 0.55 : 0.82 + Math.random() * 0.42)
+        : (0.55 + Math.random() * 0.50);
+      // Ultra-gentle, weightless cosmic drift (~4.5x slower & smoother than before)
+      const speed = 0.011 + tier * 0.012 + Math.random() * 0.009;
+      const driftAngle = -Math.PI * (0.62 + (Math.random() - 0.5) * 0.18);
       return {
         x: Math.random() * w,
         y: Math.random() * h,
         r,
         tier,
-        rgb,
-        vx: -speed * 0.55,
-        vy: -speed,
-        baseAlpha: tier === 2 ? 0.84 : tier === 1 ? 0.62 : 0.38,
-        amp: tier === 2 ? 0.18 : 0.24,
-        freq: 0.0009 + Math.random() * 0.0018,
+        rgb: pal.rgb,
+        core: pal.core,
+        colored: pal.colored,
+        vx: Math.cos(driftAngle) * speed,
+        vy: Math.sin(driftAngle) * speed,
+        baseAlpha: pal.colored
+          ? (tier === 2 ? 0.92 : tier === 1 ? 0.76 : 0.56)
+          : 0.44,
+        amp: tier === 2 ? 0.14 : 0.18,
+        freq: 0.00042 + Math.random() * 0.00055,
         phase: Math.random() * Math.PI * 2,
       };
     });
@@ -3547,21 +3900,10 @@ function initStarfield() {
     buildStars();
   }
 
-  function spawnMeteor(now) {
-    const startX = w * (0.28 + Math.random() * 0.64);
-    const startY = h * (0.04 + Math.random() * 0.26);
-    const angle = Math.PI * (0.76 + Math.random() * 0.08);
-    const speed = 0.42 + Math.random() * 0.22;
-    meteor = {
-      x: startX,
-      y: startY,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      len: 78 + Math.random() * 48,
-      born: now,
-      life: 820 + Math.random() * 360,
-    };
-    nextMeteorAt = now + 6500 + Math.random() * 6500;
+  function paintNightSkyBackdrop() {
+    // Deep calm night sky (#0c0d10) — zero harsh capsule shapes, letting green & purple stars shine cleanly
+    ctx.fillStyle = "#0c0d10";
+    ctx.fillRect(0, 0, w, h);
   }
 
   function renderFrame(now) {
@@ -3569,75 +3911,85 @@ function initStarfield() {
     lastTs = now;
     const reduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 
-    ctx.clearRect(0, 0, w, h);
+    paintNightSkyBackdrop();
 
+    const wrapPad = 18;
+    const spanH = h + wrapPad * 2;
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
       if (!reduced) {
-        s.x += s.vx * (dt * 0.18);
-        s.y += s.vy * (dt * 0.18);
-        if (s.x < -6) s.x = w + 6;
-        if (s.x > w + 6) s.x = -6;
-        if (s.y < -6) s.y = h + 6;
-        if (s.y > h + 6) s.y = -6;
+        s.x += s.vx * (dt * 0.22);
+        s.y += s.vy * (dt * 0.22);
+        if (s.x < -wrapPad) s.x = w + wrapPad;
+        if (s.x > w + wrapPad) s.x = -wrapPad;
+        if (s.y < -wrapPad) s.y = h + wrapPad;
+        if (s.y > h + wrapPad) s.y = -wrapPad;
       }
 
-      const parallaxY = ((s.y - scrollY * (0.03 + s.tier * 0.035)) % (h + 12) + (h + 12)) % (h + 12) - 6;
+      const py = ((s.y - scrollY * (0.018 + s.tier * 0.022)) % spanH + spanH) % spanH - wrapPad;
       const twinkle = reduced ? 0 : Math.sin(now * s.freq + s.phase) * s.amp;
-      const alpha = Math.max(0.12, Math.min(1, s.baseAlpha + twinkle));
+      const alpha = Math.max(0.18, Math.min(1, s.baseAlpha + twinkle));
       const [cr, cg, cb] = s.rgb;
 
-      if (s.tier === 2) {
-        const glow = ctx.createRadialGradient(s.x, parallaxY, 0, s.x, parallaxY, s.r * 4.4);
-        glow.addColorStop(0, "rgba(" + cr + "," + cg + "," + cb + "," + (alpha * 0.45).toFixed(3) + ")");
+      // Soft colored aura so green & purple hues read unmistakably and refract warmly through Liquid Glass
+      if (s.colored && s.tier >= 1) {
+        const haloR = s.r * (s.tier === 2 ? 7.2 : 5.0);
+        const glow = ctx.createRadialGradient(s.x, py, 0, s.x, py, haloR);
+        glow.addColorStop(0, "rgba(" + cr + "," + cg + "," + cb + "," + (alpha * (s.tier === 2 ? 0.46 : 0.32)).toFixed(3) + ")");
+        glow.addColorStop(0.45, "rgba(" + cr + "," + cg + "," + cb + "," + (alpha * 0.14).toFixed(3) + ")");
         glow.addColorStop(1, "rgba(" + cr + "," + cg + "," + cb + ",0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(s.x, parallaxY, s.r * 4.4, 0, Math.PI * 2);
+        ctx.arc(s.x, py, haloR, 0, Math.PI * 2);
         ctx.fill();
       }
 
+      // Rich saturated green / purple star body
       ctx.fillStyle = "rgba(" + cr + "," + cg + "," + cb + "," + alpha.toFixed(3) + ")";
       ctx.beginPath();
-      ctx.arc(s.x, parallaxY, s.r, 0, Math.PI * 2);
+      ctx.arc(s.x, py, s.r, 0, Math.PI * 2);
       ctx.fill();
+
+      // Tiny luminous pastel core on larger stars for crisp jewel sparkle
+      if (s.tier === 2) {
+        const [kr, kg, kb] = s.core;
+        ctx.fillStyle = "rgba(" + kr + "," + kg + "," + kb + "," + (alpha * 0.88).toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.arc(s.x, py, s.r * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
+    if (liquidGlass) liquidGlass.render(w, h, dpr, true);
     if (!reduced) {
-      if (!meteor && now >= nextMeteorAt) spawnMeteor(now);
-      if (meteor) {
-        const age = now - meteor.born;
-        if (age >= meteor.life) {
-          meteor = null;
-        } else {
-          meteor.x += meteor.vx * dt;
-          meteor.y += meteor.vy * dt;
-          const p = age / meteor.life;
-          const mAlpha = p < 0.2 ? (p / 0.2) : (1 - (p - 0.2) / 0.8);
-          const mag = Math.hypot(meteor.vx, meteor.vy) || 1;
-          const tx = meteor.x - (meteor.vx / mag) * meteor.len;
-          const ty = meteor.y - (meteor.vy / mag) * meteor.len;
-          const grad = ctx.createLinearGradient(meteor.x, meteor.y, tx, ty);
-          grad.addColorStop(0, "rgba(224, 242, 254," + (0.80 * mAlpha).toFixed(3) + ")");
-          grad.addColorStop(0.35, "rgba(125, 211, 252," + (0.36 * mAlpha).toFixed(3) + ")");
-          grad.addColorStop(1, "rgba(125, 211, 252, 0)");
-          ctx.strokeStyle = grad;
-          ctx.lineWidth = 1.35;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(meteor.x, meteor.y);
-          ctx.lineTo(tx, ty);
-          ctx.stroke();
-        }
-      }
       rafId = requestAnimationFrame(renderFrame);
     }
+  }
+
+  function scheduleGlassSync() {
+    if (!liquidGlass || scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (reducedMotionQuery && reducedMotionQuery.matches) {
+        renderFrame(performance.now());
+      } else {
+        liquidGlass.render(w, h, dpr, false);
+      }
+    });
+  }
+
+  function burstGlassSync() {
+    scheduleGlassSync();
   }
 
   function startLoop() {
     if (rafId || document.hidden) return;
     lastTs = performance.now();
-    rafId = requestAnimationFrame(renderFrame);
+    if (reducedMotionQuery && reducedMotionQuery.matches) {
+      renderFrame(lastTs);
+    } else {
+      rafId = requestAnimationFrame(renderFrame);
+    }
   }
 
   function stopLoop() {
@@ -3648,20 +4000,53 @@ function initStarfield() {
   }
 
   resize();
-  if (reducedMotionQuery && reducedMotionQuery.matches) {
-    renderFrame(performance.now());
-  } else {
-    startLoop();
-  }
+  startLoop();
 
   const appEl = document.getElementById("app");
   if (appEl) {
-    appEl.addEventListener("scroll", () => { scrollY = appEl.scrollTop; }, { passive: true });
+    appEl.addEventListener("scroll", () => {
+      scrollY = appEl.scrollTop;
+      scheduleGlassSync();
+    }, { passive: true });
+  }
+  const viewsEl = document.querySelector(".views");
+  if (viewsEl) {
+    viewsEl.addEventListener("animationend", () => scheduleGlassSync(), { passive: true });
+    viewsEl.addEventListener("transitionend", () => scheduleGlassSync(), { passive: true });
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => scheduleGlassSync());
+      ro.observe(viewsEl);
+    }
+    if (typeof MutationObserver !== "undefined") {
+      const mo = new MutationObserver((records) => {
+        for (let i = 0; i < records.length; i++) {
+          const rec = records[i];
+          if (rec.type === "attributes") {
+            const tgt = rec.target;
+            if (tgt && tgt.classList && tgt.classList.contains("view")) {
+              burstGlassSync();
+              return;
+            }
+            continue;
+          }
+          const added = rec.addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n.nodeType === 1 && !(n.classList && n.classList.contains("lg-canvas"))) {
+              burstGlassSync();
+              return;
+            }
+          }
+        }
+      });
+      mo.observe(viewsEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
   }
   window.addEventListener("resize", debounce(() => {
     resize();
     if (reducedMotionQuery && reducedMotionQuery.matches) renderFrame(performance.now());
-  }, 180));
+    else scheduleGlassSync();
+  }, 160));
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopLoop();
     else startLoop();
