@@ -676,7 +676,7 @@ async function getVolume() {
       .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
       .slice(0, 8),
     tokens,
-    note: 'Total reflects CoinGecko Solana ecosystem volume; Native excludes stablecoins.',
+    note: 'Total includes multi-chain assets on Solana; Native excludes stablecoins.',
   };
 }
 

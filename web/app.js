@@ -855,7 +855,7 @@ function weatherHeroHtml(d) {
         '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
         (hasScore ? weatherBarometerHtml(score) : "") +
         weatherHistoryStrip(days, activeIdx, todayUtcStr) +
-        '<p class="weather-source">Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko API</a> (0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed).</p>' +
+        '<p class="weather-source">0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed</p>' +
       "</div>" +
     "</section>"
   );
@@ -1515,7 +1515,6 @@ function renderGlobalMarketCards(gm) {
         (ov.active_cryptocurrencies != null ? '<span class="mpill">' + numID(ov.active_cryptocurrencies, 0, 0) + " active coins</span>" : "") +
         (ov.markets != null ? '<span class="mpill">' + numID(ov.markets, 0, 0) + " exchanges</span>" : "") +
       "</div>" +
-      (gm.note ? '<p class="fine">' + esc(gm.note) + "</p>" : "") +
     "</section>" +
 
     (topAll.length
@@ -1718,7 +1717,6 @@ function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
         '<span class="mpill teal">' + sharePct.toFixed(1) + "% of wallet</span>" +
         (issuers.length ? '<span class="mpill">' + esc(issuers.slice(0, 3).join(", ")) + "</span>" : "") +
       "</div>" +
-      '<p class="fine">Matched by exact Solana contract against CoinGecko RWA issuers.</p>' +
     "</section>"
   );
 }
@@ -1742,7 +1740,6 @@ function portfolioResultHtml(d, extra) {
         '<div class="stat"><div class="stat-l">Open P&amp;L</div><div class="stat-v pnl ' + ((pnl.total_unrealized_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_unrealized_pnl_usd) + "</div></div>" +
         '<div class="stat"><div class="stat-l">Total P&amp;L</div><div class="stat-v pnl ' + ((pnl.total_pnl_usd ?? 0) >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_pnl_usd) + "</div></div>" +
       "</div>" +
-      '<p class="fine">Source: CoinGecko on-chain wallet PnL.</p>' +
       "</section>"
     : "";
 
@@ -1764,7 +1761,6 @@ function portfolioResultHtml(d, extra) {
               "</div>" +
             "</div>").join("") + "</div>"
         : emptyStateHtml("shieldCheck", "ok", "No mint/freeze/honeypot flags or low GT scores found in top holdings.")) +
-      '<p class="fine">Safety thresholds (GT &lt; 40 flagged) &amp; labels are CoinCast checks over CoinGecko on-chain data, not financial advice.</p>' +
       "</section>"
     : "";
 
@@ -2111,7 +2107,6 @@ async function loadAlertsView() {
         "<li>" + SIG_TAG.volume[0] + " high volume turnover vs pool liquidity</li>" +
         "<li>" + SIG_TAG.new[0] + " newly created pool gaining traction</li>" +
       "</ul>" +
-      '<p class="fine">' + esc(t.disclaimer || "Trend signals are computed from past data, not predictions.") + "</p>" +
     "</section>" +
 
     '<section class="card span-12">' +
@@ -2243,7 +2238,6 @@ function safetyVerdictHtml(d) {
     '<div class="verdict ' + v.cls + '">' +
       '<div class="verdict-head">' + svgIcon(v.icon, "md") + esc(v.title) + "</div>" +
       '<ul class="verdict-list">' + v.reasons.map((r) => "<li>" + esc(r) + "</li>").join("") + "</ul>" +
-      '<p class="verdict-note">CoinCast summary of on-chain metrics — not financial advice.</p>' +
     "</div>"
   );
 }
@@ -2816,7 +2810,7 @@ function tokenDetailHtml(d) {
       linkBtn(links.website, "globe", "Website") +
       linkBtn(links.twitter, "xLogo", "X") +
     "</div>" +
-    '<p class="fine mono">Mint: ' + shortAddr(d.address) + " · Data by CoinGecko API &amp; GeckoTerminal</p>"
+    '<p class="fine mono">Mint: ' + shortAddr(d.address) + "</p>"
   );
 }
 
@@ -2862,8 +2856,7 @@ function nftDetailHtml(d) {
     "</div>" +
     '<div class="dl-links">' +
       '<a class="dl-link" href="https://www.coingecko.com/en/nft/' + esc(d.id) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "CoinGecko NFT</a>" +
-    "</div>" +
-    '<p class="fine">Solana NFT collection data by CoinGecko API</p>'
+    "</div>"
   );
 }
 
@@ -3025,8 +3018,7 @@ function coinDetailHtml(d) {
       linkBtn(links.website, "globe", "Website") +
       linkBtn(links.twitter, "xLogo", "X") +
       linkBtn(links.explorer, "external", "Explorer") +
-    "</div>" +
-    '<p class="fine">Global market data by CoinGecko API</p>'
+    "</div>"
   );
 }
 
