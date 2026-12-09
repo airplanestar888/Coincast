@@ -73,6 +73,7 @@ function summarizeTokenSafety(token) {
   const freeze = parseTriBool(s?.freeze_authority);
   const top10 = parseKnownUsd(s?.top_10_holders_pct);
   const gtScore = parseKnownUsd(s?.gt_score);
+  const isRegulated = Boolean(s?.is_regulated_issuer || token?.rwa);
 
   const issues = [];
   let danger = false;
@@ -89,21 +90,24 @@ function summarizeTokenSafety(token) {
     caution = true;
     issues.push(`Thin liquidity (${fmtCompactUsd(liq)})`);
   }
-  if (freeze === true) {
+  if (!isRegulated && freeze === true) {
     danger = true;
     issues.push('Freeze authority is still enabled');
   }
-  if (mint === true) {
+  if (!isRegulated && mint === true) {
     caution = true;
     issues.push('Mint authority is still enabled');
   }
-  if (top10 !== null && top10 > 50) {
+  if (!isRegulated && top10 !== null && top10 >= 40) {
     caution = true;
     issues.push(`Top 10 wallets hold ${top10.toFixed(1)}%`);
   }
   if (gtScore !== null && gtScore < 40) {
-    caution = true;
+    danger = true;
     issues.push(`Low trust score (${Math.round(gtScore)}/100)`);
+  } else if (gtScore !== null && gtScore < 70) {
+    caution = true;
+    issues.push(`Moderate trust score (${Math.round(gtScore)}/100)`);
   }
 
   if (danger) {
@@ -143,7 +147,9 @@ function summarizeTokenSafety(token) {
   return {
     level: 'safe',
     badge: 'Clear Forecast',
-    summary: 'Mint & freeze authority disabled, healthy pool liquidity.',
+    summary: isRegulated
+      ? 'Regulated issuer asset with verified pool liquidity (issuer mint/freeze authority is standard).'
+      : 'Mint & freeze authority disabled, high trust score, and healthy pool liquidity.',
     blocked: false,
   };
 }

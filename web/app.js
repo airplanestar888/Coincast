@@ -109,13 +109,16 @@ const dash = (v, fallback = "–") =>
 
 function fmtUsd(v) {
   if (v == null || Number.isNaN(v)) return "–";
-  const a = Math.abs(v);
-  if (a >= 1e12) return "$" + numID(v / 1e12, 2, 2) + "T";
-  if (a >= 1e9) return "$" + numID(v / 1e9, 2, 2) + "B";
-  if (a >= 1e6) return "$" + numID(v / 1e6, 2, 2) + "M";
-  if (a >= 10e3) return "$" + numID(v / 1e3, 1, 1) + "K";
-  if (a >= 1000) return "$" + numID(Math.round(v), 0, 0);
-  return "$" + numID(v, 2, 2);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "–";
+  const a = Math.abs(n);
+  if (a > 0 && a < 0.01) return (n < 0 ? "-<$0.01" : "<$0.01");
+  if (a >= 1e12) return "$" + numID(n / 1e12, 2, 2) + "T";
+  if (a >= 1e9) return "$" + numID(n / 1e9, 2, 2) + "B";
+  if (a >= 1e6) return "$" + numID(n / 1e6, 2, 2) + "M";
+  if (a >= 10e3) return "$" + numID(n / 1e3, 1, 1) + "K";
+  if (a >= 1000) return "$" + numID(Math.round(n), 0, 0);
+  return "$" + numID(n, 2, 2);
 }
 
 function fmtCompact(v) {
@@ -134,11 +137,21 @@ function fmtSignedUsd(v) {
   return (n > 0 ? "+" : "-") + fmtUsd(Math.abs(n));
 }
 
+function priceDecimals(absVal) {
+  if (!(absVal > 0)) return 2;
+  if (absVal >= 100) return 2;
+  if (absVal >= 1) return 2;
+  if (absVal >= 0.01) return 4;
+  const leadZeros = Math.max(2, Math.floor(-Math.log10(absVal)));
+  return Math.min(10, leadZeros + 3);
+}
+
 function fmtPrice(v) {
   if (v == null || Number.isNaN(v)) return "–";
-  const a = Math.abs(v);
-  const d = a >= 100 ? 2 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
-  return "$" + numID(v, d, d);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "–";
+  const d = priceDecimals(Math.abs(n));
+  return "$" + numID(n, d, d);
 }
 
 function fmtBalance(v) {
@@ -254,20 +267,25 @@ const COIN_GRADIENTS = [
   ["#db2777", "#f472b6"],
 ];
 
-function coinIcon(sym, cls) {
+function coinStyleFor(sym) {
   let h = 0;
   for (const c of String(sym)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const g = COIN_GRADIENTS[h % COIN_GRADIENTS.length];
-  const style = "background:linear-gradient(135deg," + g[0] + "," + g[1] + ");";
-  return '<span class="coin ' + (cls || "") + '" style="' + style + '">' +
-    esc(String(sym).slice(0, 2).toUpperCase()) + "</span>";
+  return "background:linear-gradient(135deg," + g[0] + "," + g[1] + ");";
+}
+
+function coinIcon(sym, cls) {
+  return '<span class="coin ' + (cls || "") + '" style="' + coinStyleFor(sym) + '">' +
+    esc(String(sym).replace(/^\$/, "").slice(0, 2).toUpperCase() || "?") + "</span>";
 }
 
 function avatarHtml(imgUrl, sym, extraCls = "") {
-  const safeSym = esc(sym || "?").replace(/'/g, "\\'");
+  const initials = esc(String(sym || "?").replace(/^\$/, "").slice(0, 2).toUpperCase() || "?");
   if (imgUrl) {
-    return '<span class="coin photo ' + extraCls + '"><img src="' + esc(imgUrl) +
-      '" alt="" loading="lazy" onerror="this.parentNode.outerHTML=coinIcon(\'' + safeSym + "','" + extraCls + "')\"></span>";
+    return '<span class="coin photo ' + extraCls + '" style="' + coinStyleFor(sym || "?") + '">' +
+      '<span class="coin-fb" aria-hidden="true">' + initials + "</span>" +
+      '<img src="' + esc(imgUrl) + '" alt="" decoding="async" referrerpolicy="no-referrer" onload="this.parentNode.classList.add(\'is-loaded\')" onerror="this.remove()">' +
+    "</span>";
   }
   return coinIcon(sym || "?", extraCls);
 }
@@ -307,8 +325,8 @@ function greedLabelFromScore(score) {
 
 /* ---------------- Data Layer ---------------- */
 
-async function fetchApi(path, timeoutMs = 4000) {
-  beginLoad();
+async function fetchApi(path, timeoutMs = 4000, { silent = false } = {}) {
+  if (!silent) beginLoad();
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -319,7 +337,7 @@ async function fetchApi(path, timeoutMs = 4000) {
   } catch {
     return null;
   } finally {
-    endLoad();
+    if (!silent) endLoad();
   }
 }
 
@@ -471,6 +489,8 @@ function gemRow(g) {
   const leftParts = [
     '<span>' + dexName + "</span>",
     age != null ? '<span>' + fmtAgeShort(age) + "</span>" : "",
+    g.fdv_usd != null ? "<span>FDV " + fmtUsd(g.fdv_usd) + "</span>" : "",
+    addr ? '<span class="mono">' + esc(shortAddr(addr)) + "</span>" : "",
   ];
   const warnBadge = g.thin_liquidity
     ? '<span class="mpill warn" title="Pool liquidity is thin relative to 24h volume">' + svgIcon("droplet", "sm") + "Thin liq</span>"
@@ -480,7 +500,7 @@ function gemRow(g) {
     attr: ' data-gem-addr="' + esc(addr || "") + '"',
     title: "Inspect token details & safety",
     avatar: avatarHtml(g.image, sym),
-    titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    titleHtml: '<div class="t1">' + nm + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: metaLineHtml(leftParts, warnBadge),
     numHtml: numInlineHtml(fmtPrice(g.price_usd), g.change_24h_pct),
     watchHtml: rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image),
@@ -490,9 +510,13 @@ function gemRow(g) {
 function nftRow(c) {
   const supply = c.items != null ? c.items : c.total_supply;
   const leftParts = [
-    supply != null ? '<span>' + fmtCompact(supply) + " items</span>" : "<span>Solana NFT</span>",
-  ];
+    c.floor_price_sol != null ? "<span>Floor " + numID(c.floor_price_sol, 2, 2) + " SOL</span>" : "",
+    c.volume_24h_usd != null ? "<span>24h Vol " + fmtUsd(c.volume_24h_usd) + "</span>" : "",
+    supply != null ? "<span>" + fmtCompact(supply) + " items</span>" : "",
+  ].filter(Boolean);
+  if (!leftParts.length) leftParts.push("<span>Solana NFT</span>");
   const primaryUsd = c.floor_price_usd != null ? fmtUsd(c.floor_price_usd) : fmtUsd(c.market_cap_usd);
+  const floorPct = c.floor_change_24h_pct != null ? c.floor_change_24h_pct : null;
 
   return rowCardHtml({
     attr: ' data-nft-id="' + esc(c.id || "") + '"',
@@ -500,7 +524,7 @@ function nftRow(c) {
     avatar: avatarHtml(c.image, dash(c.name, "?"), "nft"),
     titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + "</div>",
     subHtml: metaLineHtml(leftParts),
-    numHtml: numInlineHtml(primaryUsd, c.volume_change_24h_pct),
+    numHtml: numInlineHtml(primaryUsd, floorPct),
     watchHtml: rowWatchBtn({
       kind: "nft",
       id: c.id,
@@ -509,7 +533,7 @@ function nftRow(c) {
       logo: c.image,
       floor_price_usd: c.floor_price_usd,
       volume_24h_usd: c.volume_24h_usd,
-      volume_change_24h_pct: c.volume_change_24h_pct,
+      volume_change_24h_pct: floorPct,
       market_cap_usd: c.market_cap_usd,
     }),
   });
@@ -528,24 +552,28 @@ function volumeRow(t, maxVol) {
     attr: clickAttr,
     title: "Inspect token details & safety",
     avatar: avatarHtml(t.image, sym),
-    titleHtml: '<div class="t1">' + esc(dash(t.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    titleHtml: '<div class="t1">' + esc(dash(t.name, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: metaLineHtml(["<span>" + kindLabel + "</span>"]) + '<div class="vbar"><i data-w="' + w + '"></i></div>',
     numHtml: numInlineHtml(fmtPrice(t.price_usd), t.change_24h_pct),
     watchHtml: addr ? rowWatchBtn(addr, t.symbol, t.name, t.image) : "",
   });
 }
 
-function safetyBadgeList(safe) {
+function safetyBadgeList(safe, rwa = null) {
   if (!safe) return [];
   const out = [];
+  const isRegulated = Boolean(safe.is_regulated_issuer || rwa);
   if (safe.flags && safe.flags.includes("honeypot")) {
     out.push('<span class="flag f-bad">' + svgIcon("flame", "sm") + "Honeypot</span>");
   }
-  if (safe.flags && safe.flags.includes("mint_authority")) {
-    out.push('<span class="flag f-warn">' + svgIcon("key", "sm") + "Mint On</span>");
+  if (!isRegulated && safe.flags && safe.flags.includes("mint_authority")) {
+    out.push('<span class="flag f-warn" title="Issuer can mint additional supply">' + svgIcon("key", "sm") + "Unrenounced Mint</span>");
   }
-  if (safe.flags && safe.flags.includes("freeze_authority")) {
-    out.push('<span class="flag f-warn">' + svgIcon("lock", "sm") + "Freeze On</span>");
+  if (!isRegulated && safe.flags && safe.flags.includes("freeze_authority")) {
+    out.push('<span class="flag f-warn" title="Issuer can freeze token accounts">' + svgIcon("lock", "sm") + "Unrenounced Freeze</span>");
+  }
+  if (isRegulated && (safe.mint_authority === true || safe.freeze_authority === true)) {
+    out.push('<span class="flag f-rwa" title="Regulated stablecoins &amp; tokenized assets retain issuer mint/freeze compliance by design">' + svgIcon("shieldCheck", "sm") + "Issuer Managed</span>");
   }
   if (safe.gt_score != null && safe.gt_score < 40) {
     out.push('<span class="flag f-warn">' + svgIcon("shieldAlert", "sm") + "GT " + Math.round(safe.gt_score) + "</span>");
@@ -560,37 +588,69 @@ const SOLANA_LOGO_FALLBACK = "https://coin-images.coingecko.com/coins/images/412
 function holdingRow(h, ctx) {
   const sym = dash(h.token || h.symbol, "–");
   const addr = h.token_address || h.address || "";
-  const isSolMint = addr === NATIVE_SOL_ADDR || addr === WRAPPED_SOL_ADDR || h.token_type === "native";
-  const img = (ctx && ctx.imgByAddr && ctx.imgByAddr[addr]) ||
-    h.image ||
-    (isSolMint
-      ? ((ctx && ctx.imgByAddr && (ctx.imgByAddr[WRAPPED_SOL_ADDR] || ctx.imgByAddr[NATIVE_SOL_ADDR])) || SOLANA_LOGO_FALLBACK)
-      : null);
+  const isSolMint = (addr === NATIVE_SOL_ADDR || addr === WRAPPED_SOL_ADDR || h.token_type === "native") && !h.is_spoof_symbol;
+  const img = h.is_spoof_symbol
+    ? null
+    : ((ctx && ctx.imgByAddr && ctx.imgByAddr[addr]) ||
+      h.image ||
+      (isSolMint
+        ? ((ctx && ctx.imgByAddr && (ctx.imgByAddr[WRAPPED_SOL_ADDR] || ctx.imgByAddr[NATIVE_SOL_ADDR])) || SOLANA_LOGO_FALLBACK)
+        : null));
   const badges = [];
+  const rwa = !h.is_spoof_symbol && ctx && ctx.rwaByAddr && ctx.rwaByAddr[addr];
   const safe = ctx && ctx.safetyByAddr && ctx.safetyByAddr[addr];
-  badges.push(...safetyBadgeList(safe));
-  const rwa = ctx && ctx.rwaByAddr && ctx.rwaByAddr[addr];
-  if (rwa) {
-    badges.push('<span class="flag f-rwa">' + svgIcon("layers", "sm") + "RWA · " + esc(dash(rwa.issuer, rwa.symbol)) + "</span>");
+  if (h.is_spoof_symbol) {
+    badges.push('<span class="flag f-bad" title="Contract address does not match official ' + esc(sym) + ' mint and has negligible liquidity">' + svgIcon("alertTriangle", "sm") + "Unverified Spoof Mint · No Liquidity</span>");
+  } else {
+    badges.push(...safetyBadgeList(safe, rwa));
+    if (rwa) {
+      badges.push('<span class="flag f-rwa">' + svgIcon("layers", "sm") + "RWA · " + esc(dash(rwa.issuer, rwa.symbol)) + "</span>");
+    }
+    if (h.value_usd == null) {
+      badges.push('<span class="flag f-warn" title="No liquid DEX price quote available for this mint">' + svgIcon("droplet", "sm") + "Unpriced · Illiquid Pool</span>");
+    } else if (h.value_usd > 0 && h.value_usd < 0.01) {
+      badges.push('<span class="flag f-rwa">Dust (&lt;$0.01)</span>');
+    }
   }
   const badgeLine = badges.length ? '<div class="flags">' + badges.join("") + "</div>" : "";
-  const pnl = ctx && ctx.pnlByAddr && ctx.pnlByAddr[addr];
+  const pnl = !h.is_spoof_symbol && ctx && ctx.pnlByAddr && ctx.pnlByAddr[addr];
   const pnlLine = pnl && pnl.total_pnl_usd != null
     ? '<div class="t3 pnl ' + (pnl.total_pnl_usd >= 0 ? "pos" : "neg") + '">' + fmtSignedUsd(pnl.total_pnl_usd) + "</div>"
     : "";
 
-  const balPart = h.balance != null
-    ? '<span>' + fmtBalance(h.balance) + " " + esc(sym) + "</span>"
-    : (h.token_type === "native" ? "<span>Native Solana</span>" : '<span>SPL Token</span>');
+  const metaParts = [];
+  if (h.is_spoof_symbol) {
+    metaParts.push("<span>Claimed " + (h.balance != null ? fmtBalance(h.balance) : "tokens") + "</span>");
+  } else if (h.balance != null) {
+    metaParts.push("<span>" + fmtBalance(h.balance) + " " + esc(sym) + "</span>");
+  } else {
+    metaParts.push(h.token_type === "native" ? "<span>Native Solana</span>" : "<span>SPL Token</span>");
+  }
+  if (addr && addr !== NATIVE_SOL_ADDR && (h.is_spoof_symbol || h.is_unpriced_or_illiquid || h.value_usd == null)) {
+    metaParts.push('<span class="mono">' + esc(shortAddr(addr)) + "</span>");
+  }
+
+  const primaryValStr = h.is_spoof_symbol
+    ? "$0.00"
+    : (h.value_usd == null ? "Unpriced" : fmtUsd(h.value_usd));
+
+  const avatarEl = h.is_spoof_symbol
+    ? '<span class="coin is-spoof-ico" aria-hidden="true">' + svgIcon("alertTriangle", "md") + "</span>"
+    : avatarHtml(img, sym);
+
+  const rowTitleHtml = h.is_spoof_symbol
+    ? '<div class="t1" style="color:#fda4af">Fake &ldquo;' + esc(sym) + '&rdquo; Clone <span class="t1-sub">Spoof Mint</span></div>'
+    : '<div class="t1">' + esc(dash(h.name, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>";
 
   return rowCardHtml({
+    cls: h.is_spoof_symbol ? "tap is-spoof" : "tap",
     attr: ' data-gem-addr="' + esc(addr) + '"',
-    title: "Inspect token details & safety",
-    avatar: avatarHtml(img, sym),
-    titleHtml: '<div class="t1">' + esc(dash(h.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
-    subHtml: metaLineHtml([balPart]) + badgeLine,
-    numHtml: numInlineHtml(fmtUsd(h.value_usd), h.change_24h_pct) + pnlLine,
-    watchHtml: rowWatchBtn(addr, h.token || h.symbol, h.name, img),
+    title: h.is_spoof_symbol ? "Inspect spoofed contract safety warning" : "Inspect token details & safety",
+    avatar: avatarEl,
+    titleHtml: rowTitleHtml,
+    subHtml: metaLineHtml(metaParts) + badgeLine,
+    numHtml: numInlineHtml(primaryValStr, h.is_spoof_symbol ? null : h.change_24h_pct) + pnlLine,
+    watchHtml: h.is_spoof_symbol ? "" : rowWatchBtn(addr, h.token || h.symbol, h.name, img),
   });
 }
 
@@ -867,6 +927,10 @@ function weatherHeroHtml(d) {
     ? '<span class="sentiment-chip ' + sentimentCls + '">' + esc(labelText) + "</span>"
     : "";
 
+  const resetOrHintHtml = !isViewingToday
+    ? '<button type="button" class="weather-back-btn" data-weather-reset="1">Today ↺</button>'
+    : '<span class="weather-tap-hint">Tap any day</span>';
+
   return (
     '<section id="weather-hero-card" class="card card-weather weather-' + key + ' span-7" aria-label="Crypto market weather">' +
       '<div class="weather-sky" aria-hidden="true">' +
@@ -874,20 +938,28 @@ function weatherHeroHtml(d) {
         '<span class="weather-rain">' + rainDropsHtml(44) + "</span>" +
       "</div>" +
       '<div class="weather-body">' +
-        '<div class="weather-top">' +
-          '<h2 class="weather-kicker">' + svgIcon(stateInfo.icon || "cloudSun", "sm") + "Market Weather · " + esc(dateBadge) + "</h2>" +
-          (!isViewingToday
-            ? '<button type="button" class="weather-back-btn" id="weather-reset-today">Today ↺</button>'
-            : '<span class="weather-tap-hint">Tap any day</span>') +
+        '<div class="weather-split">' +
+          '<div class="weather-pane weather-pane-main">' +
+            '<div class="weather-top">' +
+              '<h2 class="weather-kicker">' + svgIcon(stateInfo.icon || "cloudSun", "sm") + "Market Weather · " + esc(dateBadge) + "</h2>" +
+              '<span class="weather-top-act">' + resetOrHintHtml + "</span>" +
+            "</div>" +
+            '<div class="weather-main">' +
+              '<div class="weather-temp">' + (hasScore ? numID(score, 0, 0) + "&deg;" : "&ndash;") + "</div>" +
+              '<div class="weather-head">' + chipHtml + '<span class="weather-state">' + esc(stateInfo.word) + "</span>" + deltaHtml + "</div>" +
+            "</div>" +
+            '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
+          "</div>" +
+          '<div class="weather-pane weather-pane-side">' +
+            '<div class="weather-side-head">' +
+              '<span class="weather-side-title">' + svgIcon("activity", "sm") + "7-Day Overview</span>" +
+              resetOrHintHtml +
+            "</div>" +
+            (hasScore ? weatherBarometerHtml(score) : "") +
+            weatherHistoryStrip(days, activeIdx, todayUtcStr) +
+            '<p class="weather-source">0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed</p>' +
+          "</div>" +
         "</div>" +
-        '<div class="weather-main">' +
-          '<div class="weather-temp">' + (hasScore ? numID(score, 0, 0) + "&deg;" : "&ndash;") + "</div>" +
-          '<div class="weather-head">' + chipHtml + '<span class="weather-state">' + esc(stateInfo.word) + "</span>" + deltaHtml + "</div>" +
-        "</div>" +
-        '<p class="weather-copy">' + esc(hasScore ? (deltaSentence + stateInfo.copy) : "Fear & Greed index is temporarily unavailable.") + "</p>" +
-        (hasScore ? weatherBarometerHtml(score) : "") +
-        weatherHistoryStrip(days, activeIdx, todayUtcStr) +
-        '<p class="weather-source">0–30 Extreme Fear · 31–45 Fear · 46–55 Neutral · 56–70 Greed · 71–100 Extreme Greed</p>' +
       "</div>" +
     "</section>"
   );
@@ -954,7 +1026,15 @@ function normalizeWatchItem(raw, sym, name, logo) {
   if (!SOLANA_ADDR_RE.test(addr || "")) return null;
   const s = raw.symbol && raw.symbol !== "–" ? raw.symbol : "?";
   const n = raw.name && raw.name !== "–" ? raw.name : s || "Token";
-  return { kind: "token", address: addr, symbol: s, name: n, logo: raw.logo || raw.image || null };
+  return {
+    kind: "token",
+    address: addr,
+    symbol: s,
+    name: n,
+    logo: raw.logo || raw.image || null,
+    price_usd: raw.price_usd ?? null,
+    change_24h_pct: raw.change_24h_pct ?? null,
+  };
 }
 
 function getWatchlist() {
@@ -1027,7 +1107,22 @@ function toggleWatchlistItem(item) {
 
 function watchlistRowsHtml(items, liveByKey = {}) {
   if (!items.length) {
-    return '<p class="fine" style="margin-top:8px">No saved tokens or NFTs yet — tap the bookmark icon on any coin or NFT collection to track it here.</p>';
+    const quickAdds = [
+      { key: "coin:solana", label: "+ Save SOL", item: { kind: "coin", id: "solana", symbol: "SOL", name: "Solana", logo: SOLANA_LOGO_FALLBACK } },
+      { key: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", label: "+ Save BONK", item: { kind: "token", address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk" } },
+      { key: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", label: "+ Save JUP", item: { kind: "token", address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter" } },
+    ];
+    for (const qa of quickAdds) registerWatchMeta(qa.item);
+    return (
+      '<div class="watch-empty-box">' +
+        '<p class="fine" style="margin:6px 0 8px">Your watchlist is empty — tap any bookmark icon or quick-add a token below:</p>' +
+        '<div class="preset-row" style="margin-top:0">' +
+          quickAdds.map((qa) =>
+            '<button type="button" class="qchip" data-quick-watch="' + esc(qa.key) + '">' + esc(qa.label) + "</button>",
+          ).join("") +
+        "</div>" +
+      "</div>"
+    );
   }
   return '<div class="rows">' + items.map((item) => {
     const key = watchItemKey(item);
@@ -1065,7 +1160,7 @@ function watchlistRowsHtml(items, liveByKey = {}) {
         attr: ' data-global-coin="' + esc(item.id) + '"',
         title: "Inspect global coin market overview & 7d chart",
         avatar: avatarHtml(img, sym),
-        titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+        titleHtml: '<div class="t1">' + nm + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
         subHtml: metaLineHtml(leftParts),
         numHtml: numInlineHtml(live.price_usd != null ? fmtPrice(live.price_usd) : "View", live.change_24h_pct),
         watchHtml: rowWatchBtn({ ...live, kind: "coin", id: item.id, logo: img }),
@@ -1078,7 +1173,7 @@ function watchlistRowsHtml(items, liveByKey = {}) {
       attr: ' data-gem-addr="' + esc(item.address) + '"',
       title: "Inspect token details & safety",
       avatar: avatarHtml(img, sym),
-      titleHtml: '<div class="t1">' + nm + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+      titleHtml: '<div class="t1">' + nm + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
       subHtml: metaLineHtml(['<span class="mono">' + shortAddr(item.address) + "</span>"]),
       numHtml: numInlineHtml(live.price_usd != null ? fmtPrice(live.price_usd) : "Scan", live.change_24h_pct),
       watchHtml: rowWatchBtn(item.address, live.symbol || item.symbol, live.name || item.name, img),
@@ -1122,16 +1217,19 @@ function panelMarkHtml(iconName) {
 }
 
 const watchAlertBaseline = Object.create(null);
+let watchAlertDrawerOpen = false;
 
 function getWatchAlertPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(WATCH_ALERTS_KEY) || "{}");
+    const targets = raw.targets && typeof raw.targets === "object" ? raw.targets : {};
     return {
       enabled: Boolean(raw.enabled),
       thresholdPct: Number(raw.thresholdPct) > 0 ? Number(raw.thresholdPct) : 5,
+      targets,
     };
   } catch {
-    return { enabled: false, thresholdPct: 5 };
+    return { enabled: false, thresholdPct: 5, targets: {} };
   }
 }
 
@@ -1179,30 +1277,44 @@ function buildWatchlistShareData(items, liveByKey = {}) {
 
 function evaluateWatchAlerts(items, liveByKey) {
   const prefs = getWatchAlertPrefs();
+  let targetsChanged = false;
   for (const item of items) {
     if (item.kind === "nft") continue;
     const alertKey = item.kind === "coin" ? "coin:" + item.id : item.address;
     const live = liveByKey[alertKey];
     if (!live || live.price_usd == null) continue;
     const prev = watchAlertBaseline[alertKey];
+    const targetObj = prefs.targets && prefs.targets[alertKey];
+    let alertMsg = null;
+
+    if (prefs.enabled && targetObj && Number.isFinite(Number(targetObj.price)) && !targetObj.triggered) {
+      const tp = Number(targetObj.price);
+      const dir = targetObj.dir || "above";
+      const hitAbove = dir === "above" && live.price_usd >= tp;
+      const hitBelow = dir === "below" && live.price_usd <= tp;
+      if (hitAbove || hitBelow) {
+        alertMsg = (live.symbol || item.symbol) + " reached target " + fmtPrice(tp) + " (now " + fmtPrice(live.price_usd) + ")";
+        prefs.targets[alertKey] = { ...targetObj, triggered: true };
+        targetsChanged = true;
+      }
+    }
+
     if (!prev) {
       watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
-      continue;
-    }
-    if (!prefs.enabled) {
+    } else if (!prefs.enabled) {
       watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
-      continue;
+    } else if (!alertMsg) {
+      const pctMove = prev.price > 0 ? ((live.price_usd - prev.price) / prev.price) * 100 : 0;
+      const liqDrop = prev.liq > 0 && live.reserve_in_usd != null
+        ? ((live.reserve_in_usd - prev.liq) / prev.liq) * 100
+        : 0;
+      if (Math.abs(pctMove) >= prefs.thresholdPct) {
+        alertMsg = (live.symbol || item.symbol) + " moved " + (pctMove >= 0 ? "+" : "") + pctMove.toFixed(1) + "% (" + fmtPrice(live.price_usd) + ")";
+      } else if (liqDrop <= -20) {
+        alertMsg = (live.symbol || item.symbol) + " pool liquidity dropped " + liqDrop.toFixed(1) + "% (" + fmtUsd(live.reserve_in_usd) + ")";
+      }
     }
-    const pctMove = prev.price > 0 ? ((live.price_usd - prev.price) / prev.price) * 100 : 0;
-    const liqDrop = prev.liq > 0 && live.reserve_in_usd != null
-      ? ((live.reserve_in_usd - prev.liq) / prev.liq) * 100
-      : 0;
-    let alertMsg = null;
-    if (Math.abs(pctMove) >= prefs.thresholdPct) {
-      alertMsg = (live.symbol || item.symbol) + " moved " + (pctMove >= 0 ? "+" : "") + pctMove.toFixed(1) + "% (" + fmtPrice(live.price_usd) + ")";
-    } else if (liqDrop <= -20) {
-      alertMsg = (live.symbol || item.symbol) + " pool liquidity dropped " + liqDrop.toFixed(1) + "% (" + fmtUsd(live.reserve_in_usd) + ")";
-    }
+
     if (alertMsg) {
       watchAlertBaseline[alertKey] = { price: live.price_usd, liq: live.reserve_in_usd };
       toast("Alert: " + alertMsg);
@@ -1214,14 +1326,86 @@ function evaluateWatchAlerts(items, liveByKey) {
       }
     }
   }
+  if (targetsChanged) setWatchAlertPrefs(prefs);
+}
+
+function watchAlertDrawerHtml(items, liveByKey = {}) {
+  const prefs = getWatchAlertPrefs();
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  const channelNote = perm === "granted"
+    ? "In-Tab Alerts: Toast + Browser Notification every 60s while this tab stays open (no email or closed-tab push)."
+    : perm === "denied"
+      ? "In-Tab Alerts: Toast only every 60s while tab is open (browser notifications blocked in site settings)."
+      : perm === "default"
+        ? "In-Tab Alerts: Toast every 60s while tab is open — optionally enable browser tab notifications (no email/offline push)."
+        : "In-Tab Alerts: Toast every 60s while this tab stays open (no email or closed-tab push).";
+  const thresholds = [2, 5, 10, 15];
+  const priceableItems = items.filter((x) => x.kind !== "nft");
+  const targetCount = Object.values(prefs.targets || {}).filter((t) => t && !t.triggered && Number(t.price) > 0).length;
+
+  const targetRows = priceableItems.length
+    ? '<div class="alert-target-form">' +
+        '<select id="alert-target-asset" class="sym alert-select" aria-label="Select watchlist token">' +
+          priceableItems.map((it) => {
+            const k = it.kind === "coin" ? "coin:" + it.id : it.address;
+            const live = liveByKey[k] || it;
+            const sym = String(live.symbol || it.symbol || "TOKEN").toUpperCase();
+            const curPr = live.price_usd != null ? " (" + fmtPrice(live.price_usd) + ")" : "";
+            return '<option value="' + esc(k) + '">' + esc(sym + curPr) + "</option>";
+          }).join("") +
+        "</select>" +
+        '<input type="number" id="alert-target-price" class="alert-price-input" step="any" min="0" placeholder="Target USD price…" aria-label="Target price in USD">' +
+        '<button type="button" id="alert-target-save" class="btn xs">Set Target</button>' +
+      "</div>" +
+      (targetCount
+        ? '<div class="mpills" style="margin-top:7px">' +
+            Object.entries(prefs.targets || {}).map(([k, t]) => {
+              if (!t || t.triggered || !(Number(t.price) > 0)) return "";
+              const found = priceableItems.find((it) => (it.kind === "coin" ? "coin:" + it.id : it.address) === k);
+              const sym = String(found?.symbol || shortAddr(k)).toUpperCase();
+              return '<button type="button" class="mpill" data-clear-target="' + esc(k) + '" title="Remove target">' +
+                esc(sym) + " " + (t.dir === "below" ? "&le;" : "&ge;") + " " + esc(fmtPrice(Number(t.price))) + " &times;</button>";
+            }).join("") +
+          "</div>"
+        : "")
+    : '<p class="fine" style="margin:6px 0 0">Save a token or coin to your Watchlist to configure custom USD price targets.</p>';
+
+  return (
+    '<div id="watch-alert-drawer" class="alert-drawer"' + (watchAlertDrawerOpen ? "" : " hidden") + ">" +
+      '<div class="alert-drawer-top">' +
+        '<div class="alert-channel">' + svgIcon(prefs.enabled ? "bellRing" : "bell", "sm") + "<span>" + esc(channelNote) + "</span></div>" +
+        '<div class="alert-drawer-btns">' +
+          '<button type="button" id="watch-alert-test" class="btn ghost xs">Test Alert</button>' +
+          (perm === "default"
+            ? '<button type="button" id="watch-push-perm-btn" class="btn ghost xs">Allow Browser Alert</button>'
+            : "") +
+          '<button type="button" id="watch-alert-power" class="btn xs' + (prefs.enabled ? " is-active" : " ghost") + '">' +
+            (prefs.enabled ? "Alerts ON" : "Turn Alerts ON") +
+          "</button>" +
+        "</div>" +
+      "</div>" +
+      '<div class="alert-thresh-row">' +
+        '<span class="preset-label">Volatility trigger:</span>' +
+        thresholds.map((pct) =>
+          '<button type="button" class="preset-btn' + (prefs.thresholdPct === pct ? " is-on" : "") + '" data-alert-thresh="' + pct + '">&plusmn;' + pct + "% move</button>",
+        ).join("") +
+        '<span class="mpill">&gt;20% liq drop</span>' +
+      "</div>" +
+      targetRows +
+    "</div>"
+  );
 }
 
 function watchToolsHtml(items, liveByKey = {}) {
   const prefs = getWatchAlertPrefs();
   const sh = buildWatchlistShareData(items, liveByKey);
+  const activeTargets = Object.values(prefs.targets || {}).filter((t) => t && !t.triggered && Number(t.price) > 0).length;
+  const label = prefs.enabled
+    ? "Alerts ±" + prefs.thresholdPct + "%" + (activeTargets ? " · " + activeTargets + " target" : "")
+    : "Alerts Off · Setup";
   return '<div class="watch-tools">' +
-    '<button type="button" id="watch-alert-toggle" class="btn ghost xs' + (prefs.enabled ? " is-active" : "") + '" aria-pressed="' + (prefs.enabled ? "true" : "false") + '" title="Notify on ±' + prefs.thresholdPct + '% price move or >20% liquidity drop">' +
-      svgIcon(prefs.enabled ? "bellRing" : "bell", "sm") + (prefs.enabled ? "Alerts ±" + prefs.thresholdPct + "%" : "Alerts Off") +
+    '<button type="button" id="watch-alert-toggle" class="btn ghost xs' + (prefs.enabled ? " is-active" : "") + '" aria-expanded="' + (watchAlertDrawerOpen ? "true" : "false") + '" title="Configure browser push &amp; target price alerts">' +
+      svgIcon(prefs.enabled ? "bellRing" : "bell", "sm") + esc(label) +
     "</button>" +
     (items.length
       ? '<button type="button" id="watch-share-btn" class="btn ghost xs" data-share-url="' + esc(sh.url) + '" data-share-title="' + esc(sh.title) + '" data-share-text="' + esc(sh.text) + '" data-share-copy="' + esc(sh.copy) + '" data-share-msg="Watchlist &amp; link copied — paste anywhere to share" title="Share Watchlist across any app">' +
@@ -1232,49 +1416,66 @@ function watchToolsHtml(items, liveByKey = {}) {
 }
 
 function safetyScannerCardHtml() {
-  const presets = TOKEN_PRESETS.map((p) =>
-    '<button type="button" class="qchip" data-gem-addr="' + esc(p.address) + '">' +
-    esc(p.label) + " &nearr;</button>",
+  const presets = [
+    { label: "SOL", href: "#coin:solana", attr: ' data-global-coin="solana"' },
+    ...TOKEN_PRESETS.map((p) => ({
+      label: p.label,
+      href: "#token:" + p.address,
+      attr: ' data-gem-addr="' + esc(p.address) + '"',
+    })),
+  ].map((p) =>
+    '<a href="' + esc(p.href) + '" class="qchip"' + p.attr + ">" + esc(p.label) + "</a>",
   ).join("");
   const watched = getWatchlist();
   return (
-    '<section class="card card-coingecko span-12">' +
+    '<section id="token-scan-card" class="card card-coingecko span-12">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml("search") + 'Token Scanner</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
-      '<p class="desc">Paste any Solana token contract address to check mint/freeze authority, top holders, liquidity, and 7-day price history.</p>' +
-      '<form id="token-scan-form" autocomplete="off">' +
+      '<div class="card-head"><h2>' + cgMarkHtml("search") + 'Token Scanner &amp; Search</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
+      '<p class="desc">Search any coin symbol (SOL, BONK, BTC) or paste a Solana contract / wallet address to inspect safety, liquidity &amp; 7-day chart.</p>' +
+      '<form id="token-scan-form" autocomplete="off" role="search">' +
         '<div class="cmdbar">' +
           '<span class="cmdbar-ico" aria-hidden="true">' + svgIcon("search", "md") + "</span>" +
-          '<input type="text" id="token-scan-input" class="cmdbar-input" placeholder="Paste token mint (CA)…" spellcheck="false" autocomplete="off">' +
+          '<input type="text" id="token-scan-input" class="cmdbar-input" placeholder="Search coin (SOL, BONK, BTC) or paste mint / wallet…" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="scan-suggest-box">' +
           '<button type="submit" class="btn cmdbar-btn">Scan</button>' +
         "</div>" +
+        '<div class="search-suggest is-inline" id="scan-suggest-box" role="listbox" hidden></div>' +
       "</form>" +
       '<div class="preset-row"><span class="preset-label">Try:</span>' + presets + "</div>" +
       '<div class="watch-head"><span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + watched.length + ")</span>" + watchToolsHtml(watched) + "</div>" +
+      '<div id="watch-alert-slot">' + watchAlertDrawerHtml(watched) + "</div>" +
       '<div id="watchlist-box">' + watchlistRowsHtml(watched) + "</div>" +
     "</section>"
   );
 }
 
+let lastWatchLiveByKey = {};
+
 async function refreshWatchlistBox(backgroundOnly = false) {
   const items = getWatchlist();
   const box = $("#watchlist-box");
-  if (!box && !backgroundOnly) return;
+  const sideBox = $("#sidebar-watchlist");
+  if (!box && !sideBox && !backgroundOnly) return;
   const headEl = $(".watch-head");
+  const alertSlot = $("#watch-alert-slot");
   if (headEl && !items.length) {
     headEl.innerHTML = '<span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (0)</span>" + watchToolsHtml([]);
   }
+  if (alertSlot && !items.length) {
+    alertSlot.innerHTML = watchAlertDrawerHtml([]);
+  }
   if (!items.length) {
     if (box) box.innerHTML = watchlistRowsHtml([]);
+    renderSidebarWatchlist();
     return;
   }
-  if (box) box.innerHTML = watchlistRowsHtml(items);
+  if (box) box.innerHTML = watchlistRowsHtml(items, lastWatchLiveByKey);
+  renderSidebarWatchlist();
   const addrs = items.filter((x) => x.kind === "token" || (!x.kind && x.address)).map((x) => x.address).slice(0, 30);
   const coinIds = items.filter((x) => x.kind === "coin").map((x) => x.id).slice(0, 30);
   const hasNfts = items.some((x) => x.kind === "nft");
   const [multi, coinsLive, nftsLive] = await Promise.all([
-    addrs.length ? fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000) : null,
-    coinIds.length ? fetchApi("/api/coins/multi?ids=" + encodeURIComponent(coinIds.join(",")), 15000) : null,
+    addrs.length ? fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(addrs.join(",")), 15000, { silent: true }) : null,
+    coinIds.length ? fetchApi("/api/coins/multi?ids=" + encodeURIComponent(coinIds.join(",")), 15000, { silent: true }) : null,
     hasNfts ? ep("nfts", "/api/nfts", 15000) : null,
   ]);
   const liveByKey = {};
@@ -1296,15 +1497,36 @@ async function refreshWatchlistBox(backgroundOnly = false) {
       if (c.id) liveByKey["nft:" + c.id] = c;
     }
   }
+  lastWatchLiveByKey = liveByKey;
+  // Reconcile SOL 24h % between header (trends.market) and watchlist/market so no micro-drift appears
+  const solWatchLive = liveByKey["coin:solana"] || liveByKey[WRAPPED_SOL_ADDR];
+  const solTrends = epCache["trends"]?.data?.market;
+  if (solTrends && solTrends.price_usd != null && solTrends.change_24h_pct != null) {
+    if (liveByKey["coin:solana"]) {
+      liveByKey["coin:solana"].price_usd = solTrends.price_usd;
+      liveByKey["coin:solana"].change_24h_pct = solTrends.change_24h_pct;
+    }
+    if (liveByKey[WRAPPED_SOL_ADDR]) {
+      liveByKey[WRAPPED_SOL_ADDR].price_usd = solTrends.price_usd;
+      liveByKey[WRAPPED_SOL_ADDR].change_24h_pct = solTrends.change_24h_pct;
+    }
+  } else if (solWatchLive && solTrends && solWatchLive.price_usd != null && solWatchLive.change_24h_pct != null) {
+    solTrends.price_usd = solWatchLive.price_usd;
+    solTrends.change_24h_pct = solWatchLive.change_24h_pct;
+  }
   const latestItems = getWatchlist();
   evaluateWatchAlerts(latestItems, liveByKey);
   if ($(".watch-head")) {
     $(".watch-head").innerHTML = '<span class="watch-title">' + svgIcon("bookmarkFill", "sm") + "Saved Watchlist (" + latestItems.length + ")</span>" + watchToolsHtml(latestItems, liveByKey);
   }
+  if ($("#watch-alert-slot")) {
+    $("#watch-alert-slot").innerHTML = watchAlertDrawerHtml(latestItems, liveByKey);
+  }
   if ($("#watchlist-box")) {
     $("#watchlist-box").innerHTML = watchlistRowsHtml(latestItems, liveByKey);
     scheduleCardDepth();
   }
+  renderSidebarWatchlist();
 }
 
 async function loadHome() {
@@ -1325,17 +1547,17 @@ async function loadHome() {
     return;
   }
 
-  const gemsTop = (g?.gems || []).slice(0, 3);
-  const nftTop = (n?.collections || [])
-    .filter((c) => c.volume_change_24h_pct > 0)
-    .sort((a, b) => b.volume_change_24h_pct - a.volume_change_24h_pct)
-    .slice(0, 3);
+  const gemsTop = (g?.gems || []).slice(0, 4);
+  const nftTop = (n?.collections || []).slice(0, 4);
 
   const solMarket = t && t.market;
   const quickPresets = WALLET_PRESETS.map((p) =>
-    '<button type="button" class="qchip" data-open-wallet="' + esc(p.address) + '">' +
-    esc(p.label) + " &nearr;</button>",
+    '<a href="#' + esc(p.address) + '" class="qchip" data-open-wallet="' + esc(p.address) + '">' +
+    esc(p.label) + "</a>",
   ).join("");
+
+  const gemsSpan = nftTop.length ? "span-7" : "span-12";
+  const nftSpan = gemsTop.length ? "span-5" : "span-12";
 
   $("#home-root").innerHTML =
     (gr ? weatherHeroHtml(gr) : "") +
@@ -1351,21 +1573,31 @@ async function loadHome() {
       '<div class="preset-row"><span class="preset-label">Wallet Radar:</span>' + quickPresets + "</div>" +
     "</section>" +
 
-    safetyScannerCardHtml() +
-
     (gemsTop.length
-      ? '<section class="card span-6"><div class="card-head"><h2>' + panelMarkHtml("sparkles", "emerald") + 'New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
+      ? '<section class="card ' + gemsSpan + '"><div class="card-head"><h2>' + panelMarkHtml("sparkles", "emerald") + 'New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
         '<div class="rows">' + gemsTop.map(gemRow).join("") + "</div></section>"
       : "") +
 
     (nftTop.length
-      ? '<section class="card span-6"><div class="card-head"><h2>' + panelMarkHtml("flame", "flame") + 'Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
+      ? '<section class="card ' + nftSpan + '"><div class="card-head"><h2>' + panelMarkHtml("flame", "flame") + 'Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
         '<div class="rows">' + nftTop.map(nftRow).join("") + "</div></section>"
-      : "");
+      : "") +
+
+    safetyScannerCardHtml();
 
   refreshWatchlistBox();
   scheduleCardDepth();
   dismissSplash();
+
+  // Silently warm global market cache so typing BTC/ETH/XRP in search autocomplete has live prices & logos
+  if (!epCache["globalMarket"]) {
+    fetchApi("/api/market/global", 25000, { silent: true }).then((gm) => {
+      if (gm) {
+        lastGlobalMarketState = gm;
+        epCache["globalMarket"] = { data: gm, ts: Date.now(), force: false, source: "live" };
+      }
+    });
+  }
 }
 
 /* ---------------- MARKET (Solana Spotlight ↔ All Market) ---------------- */
@@ -1465,7 +1697,7 @@ function globalCoinRow(c, { mode = "mcap", maxVol = 1, idx = 0 } = {}) {
     attr: clickAttr,
     title: rowTitle,
     avatar: avatarHtml(c.image, sym),
-    titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    titleHtml: '<div class="t1">' + esc(dash(c.name, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: metaLineHtml(leftParts, badge) + vbar,
     numHtml: numInlineHtml(fmtPrice(c.price_usd), c.change_24h_pct),
     watchHtml: watchArg,
@@ -1496,7 +1728,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
     "</section>" +
 
     (volAll.length
-      ? '<section class="card span-6">' +
+      ? '<section class="card ' + (gemsAll.length ? "span-7" : "span-12") + '">' +
         '<div class="card-head"><h2>' + panelMarkHtml("activity", "blue") + 'Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
         '<p class="desc">Bar length reflects share of Solana ecosystem trading today.</p>' +
         '<div class="rows">' + volShown.map((t) => volumeRow(t, maxVol)).join("") + "</div>" +
@@ -1505,7 +1737,7 @@ function renderMarketCards(v, gemsAll, nftsAll) {
       : "") +
 
     (gemsAll.length
-      ? '<section class="card span-6">' +
+      ? '<section class="card ' + (volAll.length ? "span-5" : "span-12") + '">' +
         '<div class="card-head"><h2>' + panelMarkHtml("sparkles", "emerald") + 'New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
         '<p class="desc">Wash-traded pools filtered out. Tap any token for safety checks or bookmark to save.</p>' +
         '<div class="rows">' + gemsShown.map(gemRow).join("") + "</div>" +
@@ -1522,6 +1754,8 @@ function renderMarketCards(v, gemsAll, nftsAll) {
       "</section>"
       : "");
   animateBars(root);
+  syncDesktopNav();
+  renderSidebarWatchlist();
   scheduleCardDepth();
 }
 
@@ -1562,7 +1796,7 @@ function renderGlobalMarketCards(gm) {
     "</section>" +
 
     (topAll.length
-      ? '<section class="card span-6">' +
+      ? '<section class="card ' + (gainAll.length ? "span-7" : "span-12") + '">' +
         '<div class="card-head"><h2>' + panelMarkHtml("globe", "blue") + 'Top Global Coins</h2><span class="head-badge">By MCap · top ' + topShown.length + (topAll.length > topShown.length ? "/" + topAll.length : "") + "</span></div>" +
         '<p class="desc">Largest cryptocurrencies across all networks. Solana ecosystem coins carry a Solana badge.</p>' +
         '<div class="rows">' + topShown.map((c, idx) => globalCoinRow(c, { mode: "mcap", idx })).join("") + "</div>" +
@@ -1571,7 +1805,7 @@ function renderGlobalMarketCards(gm) {
       : "") +
 
     (gainAll.length
-      ? '<section class="card span-6">' +
+      ? '<section class="card ' + (topAll.length ? "span-5" : "span-12") + '">' +
         '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Global Gainers</h2><span class="head-badge">24h · Top 150 MCap</span></div>' +
         '<p class="desc">Strongest 24h percentage movers among liquid global market-cap leaders.</p>' +
         '<div class="rows">' + gainShown.map((c, idx) => globalCoinRow(c, { mode: "gainer", idx })).join("") + "</div>" +
@@ -1589,6 +1823,8 @@ function renderGlobalMarketCards(gm) {
       : "");
 
   animateBars(root);
+  syncDesktopNav();
+  renderSidebarWatchlist();
   scheduleCardDepth();
 }
 
@@ -1643,8 +1879,8 @@ async function loadMarket() {
     return;
   }
 
-  const gemsAll = [...(g?.gems || [])].sort((a, b) => b.fdv_usd - a.fdv_usd);
-  const nftsAll = [...(n?.collections || [])].sort((a, b) => b.volume_change_24h_pct - a.volume_change_24h_pct);
+  const gemsAll = [...(g?.gems || [])];
+  const nftsAll = [...(n?.collections || [])];
   lastMarketState = { v, gemsAll, nftsAll };
   renderMarketCards(v, gemsAll, nftsAll);
   dismissSplash();
@@ -1664,7 +1900,19 @@ let pfAddr = null;
 let pfTs = 0;
 let pfData = null;
 let pfContext = null;
+let pfLoadSeq = 0;
 let showDustHoldings = false;
+
+function extractSolanaAddress(raw) {
+  const cleaned = String(raw || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  if (!cleaned) return "";
+  if (SOLANA_ADDR_RE.test(cleaned)) return cleaned;
+  const urlMatch = cleaned.match(/(?:account|address|wallet|token|tokens|blink)\/([1-9A-HJ-NP-Za-km-z]{32,44})/i);
+  if (urlMatch && SOLANA_ADDR_RE.test(urlMatch[1])) return urlMatch[1];
+  const tokenMatch = cleaned.match(/(?:^|[^1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{32,44})(?:$|[^1-9A-HJ-NP-Za-km-z])/);
+  if (tokenMatch && SOLANA_ADDR_RE.test(tokenMatch[1])) return tokenMatch[1];
+  return "";
+}
 
 function getRecentWallets() {
   try {
@@ -1684,24 +1932,27 @@ function saveRecentWallet(addr) {
   } catch { /* ignore storage restrictions */ }
 }
 
-function portfolioFormHtml() {
+function portfolioPresetsHtml() {
   const recent = getRecentWallets().filter((a) => !WALLET_PRESETS.some((p) => p.address === a));
   const connectedChip = connectedWallet && connectedWallet.address
-    ? '<button type="button" class="qchip is-live" data-preset-wallet="' + esc(connectedWallet.address) + '">' +
-      svgIcon("wallet", "sm") + esc(connectedWallet.name) + " (" + shortAddr(connectedWallet.address) + ")</button>"
+    ? '<a href="#' + esc(connectedWallet.address) + '" class="qchip is-live" data-preset-wallet="' + esc(connectedWallet.address) + '">' +
+      svgIcon("wallet", "sm") + esc(connectedWallet.name) + " (" + shortAddr(connectedWallet.address) + ")</a>"
     : "";
-  const presetBtns = [
+  return [
     connectedChip,
     ...WALLET_PRESETS.map((p) =>
-      '<button type="button" class="qchip" data-preset-wallet="' + esc(p.address) + '">' +
-      esc(p.label) + " (" + shortAddr(p.address) + ") &nearr;</button>",
+      '<a href="#' + esc(p.address) + '" class="qchip" data-preset-wallet="' + esc(p.address) + '">' +
+      esc(p.label) + " (" + shortAddr(p.address) + ")</a>",
     ),
     ...recent.filter((a) => !connectedWallet || a !== connectedWallet.address).map((addr) =>
-      '<button type="button" class="qchip" data-preset-wallet="' + esc(addr) + '">' +
-      shortAddr(addr) + " &nearr;</button>",
+      '<a href="#' + esc(addr) + '" class="qchip" data-preset-wallet="' + esc(addr) + '">' +
+      shortAddr(addr) + "</a>",
     ),
   ].filter(Boolean).join("");
+}
 
+function portfolioFormHtml(initialValue = "", errorMsg = "") {
+  const presetBtns = portfolioPresetsHtml();
   return (
     '<section class="card span-12">' +
       '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
@@ -1709,14 +1960,26 @@ function portfolioFormHtml() {
       '<form id="wallet-form" autocomplete="off">' +
         '<div class="cmdbar">' +
           '<span class="cmdbar-ico" aria-hidden="true">' + svgIcon("radar", "md") + "</span>" +
-          '<input type="text" id="wallet-input" class="cmdbar-input" placeholder="Paste Solana wallet address…" spellcheck="false" autocomplete="off">' +
-          '<button type="submit" class="btn cmdbar-btn">Inspect</button>' +
+          '<input type="text" id="wallet-input" class="cmdbar-input" value="' + esc(initialValue) + '" placeholder="Paste Solana wallet address…" spellcheck="false" autocomplete="off">' +
+          '<button type="submit" id="wallet-inspect-btn" class="btn cmdbar-btn">Inspect</button>' +
           '<button type="button" id="connect-wallet-btn" class="btn ghost cmdbar-btn">' + svgIcon("wallet", "sm") + (connectedWallet ? esc(connectedWallet.name) : "Connect") + "</button>" +
         "</div>" +
+        '<p id="wallet-form-err" class="fine" style="color:var(--red-deep);margin:7px 2px 0;' + (errorMsg ? "" : "display:none") + '">' + esc(errorMsg) + "</p>" +
       "</form>" +
-      '<div class="preset-row"><span class="preset-label">Try:</span>' + presetBtns + "</div>" +
+      '<div class="preset-row" id="wallet-preset-row"><span class="preset-label">Try:</span>' + presetBtns + "</div>" +
     "</section>"
   );
+}
+
+function syncPortfolioFormChrome() {
+  const presetRow = $("#wallet-preset-row");
+  if (presetRow) {
+    presetRow.innerHTML = '<span class="preset-label">Try:</span>' + portfolioPresetsHtml();
+  }
+  const connBtn = $("#connect-wallet-btn");
+  if (connBtn) {
+    connBtn.innerHTML = svgIcon("wallet", "sm") + (connectedWallet ? esc(connectedWallet.name) : "Connect");
+  }
 }
 
 function allocationBarHtml(holdings, totalUsd) {
@@ -1746,7 +2009,7 @@ function allocationBarHtml(holdings, totalUsd) {
   );
 }
 
-function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
+function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr, spanCls = "span-5") {
   if (!rwaByAddr || !holdings || !holdings.length) return "";
   const matched = holdings.filter((h) => rwaByAddr[h.token_address || h.address]);
   if (!matched.length) return "";
@@ -1754,7 +2017,7 @@ function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
   const sharePct = totalUsd > 0 ? (rwaValue / totalUsd) * 100 : 0;
   const issuers = [...new Set(matched.map((h) => rwaByAddr[h.token_address || h.address].issuer).filter(Boolean))];
   return (
-    '<section class="card span-6">' +
+    '<section class="card ' + spanCls + '">' +
       '<div class="card-head"><h2>' + panelMarkHtml("layers", "teal") + 'Tokenized Assets</h2><span class="head-badge">' + svgIcon("layers", "sm") + matched.length + " RWA</span></div>" +
       '<div class="big" style="font-size:26px;font-weight:800;margin:6px 0 4px">' + fmtUsd(rwaValue) + "</div>" +
       '<div class="mpills">' +
@@ -1765,18 +2028,39 @@ function rwaExposureCardHtml(holdings, totalUsd, rwaByAddr) {
   );
 }
 
+function isLiquidMainHolding(h) {
+  return !h.is_spoof_symbol &&
+    !h.is_unpriced_or_illiquid &&
+    (h.value_usd ?? 0) >= 1 &&
+    (h.reserve_in_usd == null || h.reserve_in_usd >= 10_000);
+}
+
+function portfolioLoadingHtml(addr) {
+  return (
+    '<section class="card span-12">' +
+      '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Inspecting Solana Wallet…</h2><span class="head-badge">' + svgIcon("clock", "sm") + "Loading</span></div>" +
+      '<p class="desc">Fetching on-chain SPL balances, PnL &amp; safety checks for <span class="mono">' + esc(shortAddr(addr)) + "</span>…</p>" +
+      '<div class="skel-line w60"></div><div class="skel-line w80"></div>' +
+    "</section>" +
+    skeletonCards(2)
+  );
+}
+
 function portfolioResultHtml(d, extra) {
   const holdings = d.holdings || [];
-  const mainHoldings = holdings.filter((h) => (h.value_usd ?? 0) >= 1 && (h.reserve_in_usd == null || h.reserve_in_usd >= 10_000));
-  const dustHoldings = holdings.filter((h) => !((h.value_usd ?? 0) >= 1 && (h.reserve_in_usd == null || h.reserve_in_usd >= 10_000)));
+  const mainHoldings = holdings.filter(isLiquidMainHolding);
+  const dustHoldings = holdings.filter((h) => !isLiquidMainHolding(h));
   const visibleHoldings = showDustHoldings ? holdings : (mainHoldings.length ? mainHoldings : holdings);
 
   const pnl = extra && extra.pnl;
   const hasPnl = pnl && (pnl.total_realized_pnl_usd != null || pnl.total_unrealized_pnl_usd != null);
-  const rwaCard = rwaExposureCardHtml(holdings, d.total_value_usd, extra && extra.rwaByAddr);
+  const safety = extra && extra.safety;
+  const hasSafety = Boolean(safety && safety.checked);
+  const rwaByAddr = (extra && extra.rwaByAddr) || {};
+  const rwaCard = rwaExposureCardHtml(holdings, d.total_value_usd, rwaByAddr, hasSafety ? "span-5" : "span-12");
 
   const pnlCard = hasPnl
-    ? '<section class="card ' + (rwaCard ? "span-6" : "span-12") + '">' +
+    ? '<section class="card span-5">' +
       '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Profit &amp; Loss</h2><span class="head-badge">All-time</span></div>' +
       '<p class="desc" style="margin-bottom:8px">Locked-in profit from past trades (Closed) vs. current holdings (Open).</p>' +
       '<div class="pnl-grid">' +
@@ -1787,33 +2071,50 @@ function portfolioResultHtml(d, extra) {
       "</section>"
     : "";
 
-  const safety = extra && extra.safety;
   const flaggedTokens = safety
-    ? (safety.tokens || []).filter((t) => t.flags.length || (t.gt_score != null && t.gt_score < 40))
+    ? (safety.tokens || []).filter((t) => {
+        const isReg = Boolean(t.is_regulated_issuer || rwaByAddr[t.address]);
+        const activeFlags = isReg ? (t.flags || []).filter((f) => f === "honeypot") : (t.flags || []);
+        return activeFlags.length > 0 || (t.gt_score != null && t.gt_score < 40);
+      })
     : [];
-  const safetyCard = safety && safety.checked
-    ? '<section class="card span-12">' +
-      '<div class="card-head"><h2>' + panelMarkHtml(flaggedTokens.length ? "shieldAlert" : "shieldCheck", flaggedTokens.length ? "amber" : "emerald") + 'Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + safety.flagged_count + " flagged</span></div>" +
+  const hasRegulatedChecked = safety
+    ? (safety.tokens || []).some((t) => Boolean(t.is_regulated_issuer || rwaByAddr[t.address]))
+    : false;
+  const cleanSafetyMsg = hasRegulatedChecked
+    ? "No rug-pull, honeypot, or low-trust flags in top holdings. Issuer mint/freeze controls on regulated stablecoins & RWAs are normal compliance."
+    : "No unrenounced mint/freeze flags, honeypots, or low GT scores found in top holdings.";
+  const safetyCard = hasSafety
+    ? '<section class="card ' + (rwaCard ? "span-7" : "span-12") + '">' +
+      '<div class="card-head"><h2>' + panelMarkHtml(flaggedTokens.length ? "shieldAlert" : "shieldCheck", flaggedTokens.length ? "amber" : "emerald") + 'Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + flaggedTokens.length + " flagged</span></div>" +
       (flaggedTokens.length
         ? '<div class="rows">' + flaggedTokens.map((t) =>
             '<div class="row compact tap" data-gem-addr="' + esc(t.address) + '">' +
               avatarHtml(t.image, dash(t.symbol, "?")) +
-              '<div class="meta"><div class="t1">' + esc(dash(t.name, "?")) + '<span class="t1-sub">' + esc(dash(t.symbol, "–")) + "</span></div>" +
+              '<div class="meta"><div class="t1">' + esc(dash(t.name, "?")) + ' <span class="t1-sub">' + esc(dash(t.symbol, "–")) + "</span></div>" +
               '<div class="t2 mono">' + shortAddr(t.address) + "</div></div>" +
               '<div class="flags">' +
-                safetyBadgeList(t).join("") +
+                safetyBadgeList(t, rwaByAddr[t.address]).join("") +
               "</div>" +
             "</div>").join("") + "</div>"
-        : emptyStateHtml("shieldCheck", "ok", "No mint/freeze/honeypot flags or low GT scores found in top holdings.")) +
+        : emptyStateHtml("shieldCheck", "ok", cleanSafetyMsg)) +
       "</section>"
     : "";
+
+  const spoofCount = dustHoldings.filter((h) => h.is_spoof_symbol).length;
+  const dustOnlyCount = dustHoldings.length - spoofCount;
+  const toggleDustLabel = spoofCount && dustOnlyCount
+    ? dustOnlyCount + " dust &amp; " + spoofCount + " spoof clones"
+    : spoofCount
+      ? spoofCount + " blocked spoof clones"
+      : dustHoldings.length + " dust &amp; unverified tokens";
 
   const holdingsBody = !holdings.length
     ? emptyStateHtml("wallet", "", "This wallet holds no visible fungible SPL tokens.")
     : '<div class="rows">' + visibleHoldings.map((h) => holdingRow(h, extra)).join("") + "</div>" +
       (dustHoldings.length && mainHoldings.length
         ? '<button type="button" id="toggle-dust" class="btn ghost sm dust-toggle">' +
-          (showDustHoldings ? "Show less" : "Show more") +
+          (showDustHoldings ? "Hide " + toggleDustLabel : "Show " + toggleDustLabel) +
           "</button>"
         : "");
 
@@ -1825,12 +2126,12 @@ function portfolioResultHtml(d, extra) {
           '<button type="button" class="btn ghost sm" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy</button>" +
           '<button type="button" class="btn ghost sm" data-share-url="' + esc(location.origin + "/share/wallet/" + d.address) + '" data-share-title="' + esc(shortAddr(d.address) + " · CoinCast Wallet") + '" data-share-text="' + esc("Solana Wallet " + shortAddr(d.address) + (d.total_value_usd != null ? " (" + fmtUsd(d.total_value_usd) + ")" : "") + " on CoinCast") + '" data-share-msg="Wallet link copied — paste anywhere to share">' + svgIcon("share", "sm") + "Share Link</button>" +
           '<a class="btn ghost sm" href="https://solscan.io/account/' + esc(d.address) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "Solscan</a>" +
-          '<button type="button" id="change-wallet" class="btn ghost sm">Switch Wallet</button>' +
+          '<button type="button" id="change-wallet" class="btn ghost sm">' + svgIcon("search", "sm") + "Change Address</button>" +
         "</div>" +
       "</div>" +
     "</section>" +
 
-    '<section class="card card-hero span-12">' +
+    '<section class="card card-hero ' + (hasPnl ? "span-7" : "span-12") + '">' +
       '<div class="card-head"><h2>' + panelMarkHtml("wallet", "indigo") + 'Portfolio Value</h2><span class="head-badge">' + svgIcon("clock", "sm") + (d.updated_at ? relTime(d.updated_at) : "Live") + "</span></div>" +
       '<div class="big">' + fmtUsd(d.total_value_usd) + "</div>" +
       '<p class="hero-sub"><span>' + holdings.length + " fungible SPL tokens</span><span>·</span><span>" + mainHoldings.length + " liquid (&ge;$1)</span></p>" +
@@ -1838,8 +2139,8 @@ function portfolioResultHtml(d, extra) {
     "</section>" +
 
     pnlCard +
-    rwaCard +
     safetyCard +
+    rwaCard +
 
     '<section class="card span-12">' +
       '<div class="card-head"><h2>' + panelMarkHtml("coins", "blue") + 'Holdings</h2><span class="head-badge">7d chart · safety</span></div>' +
@@ -1850,43 +2151,58 @@ function portfolioResultHtml(d, extra) {
 
 async function loadPortfolioView() {
   const root = $("#portfolio-root");
+  if (!root) return;
   if (!state.wallet) {
-    root.innerHTML = portfolioFormHtml();
+    if ($("#wallet-form", root)) {
+      syncPortfolioFormChrome();
+    } else {
+      root.innerHTML = portfolioFormHtml();
+    }
     dismissSplash();
     return;
   }
 
-  saveRecentWallet(state.wallet);
-  if (location.hash.slice(1) !== state.wallet) {
-    history.replaceState(null, "", "#" + state.wallet);
+  const targetAddr = state.wallet;
+  const seq = ++pfLoadSeq;
+  saveRecentWallet(targetAddr);
+  if (location.hash.slice(1) !== targetAddr) {
+    history.replaceState(null, "", "#" + targetAddr);
   }
 
-  if (state.wallet !== pfAddr) pfContext = null;
-  if (!(state.wallet === pfAddr && pfData)) root.innerHTML = skeletonCards(2);
+  if (targetAddr !== pfAddr) pfContext = null;
+  const hasCachedMatch = Boolean(pfData && (pfAddr === targetAddr || pfData.address === targetAddr));
+  if (!hasCachedMatch) {
+    root.innerHTML = portfolioLoadingHtml(targetAddr);
+    scheduleCardDepth();
+  }
+
   let data;
-  if (pfSrc === "live" && state.wallet === pfAddr && Date.now() - pfTs < REFRESH_MS) {
+  if (pfSrc === "live" && hasCachedMatch && Date.now() - pfTs < REFRESH_MS) {
     data = pfData;
   } else {
     setSplashStatus("Inspecting Solana wallet balances…");
-    const live = await fetchApi("/api/portfolio?address=" + encodeURIComponent(state.wallet), 20000);
+    const live = await fetchApi("/api/portfolio?address=" + encodeURIComponent(targetAddr), 32000);
+    if (seq !== pfLoadSeq || state.wallet !== targetAddr) return;
     if (!live) {
-      if (state.wallet === pfAddr && pfData) {
+      if (hasCachedMatch) {
         data = pfData;
         pfSrc = "stale";
         updateIsland();
       } else {
+        const failedAddr = targetAddr;
+        state.wallet = null;
         pfSrc = null;
         updateIsland();
         root.innerHTML = viewErrorHtml(
-          "Wallet data could not be loaded — double-check the Solana address and try again.",
-        ) + portfolioFormHtml();
+          "Wallet data could not be loaded right now — verify the Solana address or try again in a moment.",
+        ) + portfolioFormHtml(failedAddr);
         dismissSplash();
         return;
       }
     } else {
       data = live;
       pfSrc = Boolean(live.meta && live.meta.stale) ? "stale" : "live";
-      pfAddr = state.wallet;
+      pfAddr = targetAddr;
       pfTs = Date.now();
       pfData = data;
       updateIsland();
@@ -1897,16 +2213,20 @@ async function loadPortfolioView() {
   scheduleCardDepth();
   dismissSplash();
 
+  // Secondary enrichment (PnL, Safety audit, RWA tags & batch logos) runs silently in the background
+  // so the topbar status pill settles to "Live" immediately once balances are visible.
   const [pnlLive, safetyLive, rwaData] = await Promise.all([
-    fetchApi("/api/pnl?address=" + encodeURIComponent(state.wallet), 15000),
-    fetchApi("/api/safety?address=" + encodeURIComponent(state.wallet), 25000),
-    ep("rwas", "/api/rwas", 20000),
+    fetchApi("/api/pnl?address=" + encodeURIComponent(targetAddr), 18000, { silent: true }),
+    fetchApi("/api/safety?address=" + encodeURIComponent(targetAddr), 28000, { silent: true }),
+    fetchApi("/api/rwas", 20000, { silent: true }),
   ]);
-  const pnl = pnlLive && pnlLive.tokens ? pnlLive : (pfContext && state.wallet === pfAddr ? pfContext.pnl : null);
-  const safety = safetyLive && safetyLive.checked ? safetyLive : (pfContext && state.wallet === pfAddr ? pfContext.safety : null);
+  if (seq !== pfLoadSeq || state.wallet !== targetAddr) return;
+  const pnl = pnlLive && pnlLive.tokens ? pnlLive : (pfContext ? pfContext.pnl : null);
+  const safety = safetyLive && safetyLive.checked ? safetyLive : (pfContext ? pfContext.safety : null);
 
   const holdingAddrs = [...new Set(
     (data.holdings || [])
+      .filter((h) => !h.is_spoof_symbol)
       .map((h) => h.token_address || h.address)
       .filter(Boolean),
   )];
@@ -1917,10 +2237,11 @@ async function loadPortfolioView() {
   const multiBatches = addrChunks.length
     ? await Promise.all(
         addrChunks.map((chunk) =>
-          fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(chunk.join(",")), 20000),
+          fetchApi("/api/tokens/multi?addresses=" + encodeURIComponent(chunk.join(",")), 20000, { silent: true }),
         ),
       )
     : [];
+  if (seq !== pfLoadSeq || state.wallet !== targetAddr) return;
   const imgByAddr = {
     [NATIVE_SOL_ADDR]: SOLANA_LOGO_FALLBACK,
     [WRAPPED_SOL_ADDR]: SOLANA_LOGO_FALLBACK,
@@ -1945,11 +2266,10 @@ async function loadPortfolioView() {
     imgByAddr,
   };
 
-  if (state.tab === "portfolio" && state.wallet === data.address) {
+  if (state.tab === "portfolio" && state.wallet === targetAddr) {
     root.innerHTML = portfolioResultHtml(data, pfContext);
-  scheduleCardDepth();
+    scheduleCardDepth();
   }
-  scheduleCardDepth();
 }
 
 /* ---------------- SIGNALS & OHLC CHART ---------------- */
@@ -1970,6 +2290,7 @@ function normalizeSignal(s) {
     strength: confidence === "high" ? "strong" : confidence === "medium" ? "medium" : "weak",
     summary: s.description || (sig.label ? "Signal: " + sig.label : ""),
     price_usd: s.price_usd ?? null,
+    fdv_usd: s.fdv_usd ?? null,
     change_24h_pct: sig.basis?.change_24h_pct ?? null,
     volume_24h_usd: sig.basis?.volume_24h_usd ?? null,
     ohlc: Array.isArray(s.ohlc) ? s.ohlc : [],
@@ -1997,6 +2318,8 @@ function sigItem(s) {
   const leftContext = metaLineHtml([
     hasStrength ? '<span class="strength">' + dots + " " + esc(strengthLabel) + "</span>" : "",
     s.age_hours != null ? '<span>' + fmtAgeShort(s.age_hours) + " pool</span>" : "",
+    s.fdv_usd != null ? "<span>FDV " + fmtUsd(s.fdv_usd) + "</span>" : "",
+    s.token_address ? '<span class="mono">' + esc(shortAddr(s.token_address)) + "</span>" : "",
   ]);
 
   return rowCardHtml({
@@ -2004,7 +2327,7 @@ function sigItem(s) {
     attr: s.token_address ? ' data-gem-addr="' + esc(s.token_address) + '"' : "",
     title: s.token_address ? "Inspect token details & safety" : "",
     avatar: avatarHtml(s.image, sym),
-    titleHtml: '<div class="t1">' + esc(dash(s.asset, "–")) + '<span class="t1-sub">' + esc(sym) + "</span></div>",
+    titleHtml: '<div class="t1">' + esc(dash(s.asset, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
     subHtml: '<div class="sig-tags">' + tag + "</div>" + leftContext,
     numHtml: numInlineHtml(s.price_usd != null ? fmtPrice(s.price_usd) : "", s.change_24h_pct),
     watchHtml: rowWatchBtn(s.token_address, s.symbol || s.asset, s.asset, s.image),
@@ -2056,12 +2379,19 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
   const padT = 10, padB = showTime ? 22 : 14, padL = 4;
   let min = Infinity, max = -Infinity;
   for (const c of candles) { min = Math.min(min, c.l); max = Math.max(max, c.h); }
-  const range = (max - min) || 1;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+  const rawRange = max - min;
+  const range = rawRange > 0 ? rawRange : Math.max(Math.abs(max) * 0.02, 1e-9);
+  const baseDec = priceDecimals(max);
+  const stepDec = rawRange > 0 ? Math.ceil(-Math.log10(rawRange / 3)) + 1 : baseDec;
+  const dec = Math.min(10, Math.max(baseDec, stepDec));
+  const sampleLabel = "$" + numID(max, dec, dec);
+  const effPadR = Math.max(padR, Math.ceil(sampleLabel.length * 6.3) + 12);
+
   const y = (v) => padT + (1 - (v - min) / range) * (height - padT - padB);
   const n = candles.length;
-  const slot = (w - padL - padR) / n;
+  const slot = Math.max(2, (w - padL - effPadR) / n);
   const cw = Math.max(3, Math.min(9, slot * 0.56));
-  const dec = max >= 100 ? 1 : max >= 1 ? 2 : max >= 0.01 ? 4 : 6;
 
   ctx.font = "10px 'Geist Mono', monospace";
   ctx.textAlign = "left";
@@ -2072,10 +2402,10 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padL, yy);
-    ctx.lineTo(w - padR + 6, yy);
+    ctx.lineTo(w - effPadR + 6, yy);
     ctx.stroke();
     ctx.fillStyle = "#94a3b8";
-    ctx.fillText("$" + numID(val, dec, dec), w - padR + 10, yy + 3);
+    ctx.fillText("$" + numID(val, dec, dec), w - effPadR + 9, yy + 3);
   }
 
   candles.forEach((p, i) => {
@@ -2128,9 +2458,17 @@ function drawChart() {
   if (statsEl) {
     const low = Math.min(...points.map((p) => p.l));
     const high = Math.max(...points.map((p) => p.h));
+    const t = epCache["trends"]?.data;
+    let official24h = null;
+    if (t?.market?.symbol === state.chartSymbol && t.market.change_24h_pct != null) {
+      official24h = t.market.change_24h_pct;
+    } else if (Array.isArray(t?.signals)) {
+      const sigMatch = t.signals.find((s) => s.symbol === state.chartSymbol);
+      official24h = sigMatch?.signal?.basis?.change_24h_pct ?? null;
+    }
     const first = points[0].o;
     const last = points[points.length - 1].c;
-    const pct = first ? ((last - first) / first) * 100 : null;
+    const pct = official24h != null ? official24h : (first ? ((last - first) / first) * 100 : null);
     statsEl.innerHTML =
       "<span>Low: " + fmtPrice(low) + "</span>" +
       "<span>High: " + fmtPrice(high) + "</span>" +
@@ -2167,11 +2505,12 @@ async function loadAlertsView() {
 
     '<section class="card span-5">' +
       '<div class="card-head"><h2>' + panelMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
-      '<p class="desc">Signals summarize observed momentum and liquidity turnover from the last 24 hours:</p>' +
+      '<p class="desc">Each signal combines 24h DEX pool momentum (56%) with 30-minute OHLC candle structure (44%), never future predictions:</p>' +
       '<ul class="sig-types">' +
-        "<li>" + SIG_TAG.momentum[0] + " steady multi-hour buying &amp; selling</li>" +
-        "<li>" + SIG_TAG.volume[0] + " high volume turnover vs pool liquidity</li>" +
-        "<li>" + SIG_TAG.new[0] + " newly created pool gaining traction</li>" +
+        '<li><span class="tag t-up">' + svgIcon("arrowUp", "sm") + 'Upward momentum</span> sustained positive 24h move &amp; rising OHLC closes</li>' +
+        '<li><span class="tag">' + svgIcon("activity", "sm") + 'Flat</span> range-bound consolidation (&minus;5 to +5 score)</li>' +
+        '<li><span class="tag t-down">' + svgIcon("arrowDown", "sm") + 'Downward momentum</span> negative 24h move &amp; declining OHLC structure</li>' +
+        '<li><span class="strength"><i class="on"></i><i class="on"></i><i class="on"></i> Strong</span> 24h volume turnover vs. pool liquidity depth</li>' +
       "</ul>" +
     "</section>" +
 
@@ -2227,24 +2566,31 @@ function gtScoreBadge(score) {
   return '<span class="flag ' + cls + '">' + s + " / 100</span>";
 }
 
-function honeypotBadgeHtml(safe) {
-  if (!safe) return "Unverified";
+function honeypotBadgeHtml(safe, tokenData = null) {
+  if (!safe) return '<span class="flag f-rwa">Unverified</span>';
   if (safe.is_honeypot === true) return '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>";
   const st = String(safe.honeypot_status || "").trim().toLowerCase();
   if (safe.is_honeypot === false || st === "no" || st === "false" || st === "0") {
     return '<span class="flag f-ok">Clear</span>';
   }
-  return "Unverified";
+  if (safe.freeze_authority === false && tokenData && (tokenData.sells_24h ?? 0) > 0) {
+    return '<span class="flag f-ok" title="EVM honeypot simulator is N/A on Solana SPL; wallet freeze is Off and live 24h DEX sells are active">Sells Active</span>';
+  }
+  return '<span class="flag f-rwa" title="Automated honeypot simulation is not indexed for this SPL mint">N/A (SPL)</span>';
 }
 
-function authorityBadgeHtml(flagVal, iconName) {
-  if (flagVal === true) return '<span class="flag f-warn">' + svgIcon(iconName, "sm") + "On</span>";
+function authorityBadgeHtml(flagVal, iconName, isRegulated = false) {
+  if (flagVal === true) {
+    if (isRegulated) return '<span class="flag f-rwa" title="Standard issuer compliance on regulated stablecoins &amp; tokenized assets">' + svgIcon("shieldCheck", "sm") + "Issuer Managed</span>";
+    return '<span class="flag f-warn">' + svgIcon(iconName, "sm") + "On</span>";
+  }
   if (flagVal === false) return '<span class="flag f-ok">Off</span>';
-  return "Unverified";
+  return '<span class="flag f-rwa">Unverified</span>';
 }
 
 function computeSafetyVerdict(d) {
   const safe = d.safety;
+  const isRegulated = Boolean(safe?.is_regulated_issuer || d.rwa);
   const liq = d.reserve_in_usd != null && Number.isFinite(Number(d.reserve_in_usd)) ? Number(d.reserve_in_usd) : null;
   const vol = d.volume_24h_usd != null && Number.isFinite(Number(d.volume_24h_usd)) ? Number(d.volume_24h_usd) : null;
   const buys = d.buys_24h;
@@ -2259,11 +2605,18 @@ function computeSafetyVerdict(d) {
   if (safe?.is_honeypot === true) severe.push("Token is flagged as a honeypot — selling may be restricted.");
   if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low GeckoTerminal trust score (" + Math.round(safe.gt_score) + "/100).");
   if (liq != null && liq < 5_000) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
+  if (!isRegulated && safe?.freeze_authority === true) {
+    severe.push("Wallet freeze authority is active — issuer can freeze token transfers.");
+  }
 
-  if (safe?.mint_authority === true) cautions.push("New coins can still be created by the issuer (normal for tokenized stocks, risky for memecoins).");
-  if (safe?.freeze_authority === true) cautions.push("Issuer can freeze token transfers in wallets.");
-  if (safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 60) {
-    cautions.push("Concentrated supply: top 10 wallets hold " + numID(safe.top_10_holders_pct, 1, 1) + "%.");
+  if (!isRegulated && safe?.mint_authority === true) {
+    cautions.push("Mint authority is active — new supply can still be minted by the issuer.");
+  }
+  if (safe?.gt_score != null && safe.gt_score >= 40 && safe.gt_score < 70) {
+    cautions.push("Moderate trust score (" + Math.round(safe.gt_score) + "/100) — check liquidity depth and holder concentration.");
+  }
+  if (!isRegulated && safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 40) {
+    cautions.push("Top 10 wallets hold " + numID(safe.top_10_holders_pct, 1, 1) + "% of token supply.");
   }
   if (buys != null && sells != null && totalTrades >= 20 && sells >= buys * 1.8) {
     cautions.push("Heavy selling in the last 24h (" + fmtCompact(sells) + " sells vs " + fmtCompact(buys) + " buys).");
@@ -2276,7 +2629,7 @@ function computeSafetyVerdict(d) {
     return { cls: "v-storm", icon: "alertTriangle", title: "Storm Warning — High Risk Signals", reasons: [...severe, ...cautions] };
   }
   if (cautions.length) {
-    return { cls: "v-caution", icon: "shieldAlert", title: "Proceed with Caution", reasons: cautions };
+    return { cls: "v-caution", icon: "shieldAlert", title: "Proceed with Caution — Review Signals", reasons: cautions };
   }
 
   const missing = [];
@@ -2301,7 +2654,11 @@ function computeSafetyVerdict(d) {
     cls: "v-clear",
     icon: "shieldCheck",
     title: "Clear Forecast — No Major Red Flags",
-    reasons: ["Supply is fixed (no minting), wallets cannot be frozen, and pool liquidity is verified."],
+    reasons: [
+      isRegulated
+        ? "Regulated issuer asset with verified pool liquidity; issuer mint/freeze compliance is expected by design."
+        : "Supply is fixed (no minting), wallets cannot be frozen, trust score is strong, and pool liquidity is verified.",
+    ],
   };
 }
 
@@ -2458,7 +2815,9 @@ let pendingWalletFallbackHref = null;
 const boundProviders = new WeakSet();
 
 function isMobileDevice() {
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "")) return true;
+  if (typeof window !== "undefined" && window.innerWidth <= 820) return true;
+  return false;
 }
 
 function getWalletEntries() {
@@ -2481,17 +2840,32 @@ function getWalletEntries() {
 
 function updateTopbarWalletBtn() {
   const btn = $("#topbar-wallet-btn");
-  if (!btn) return;
-  if (connectedWallet && connectedWallet.address) {
-    btn.classList.add("is-connected");
-    btn.title = "Connected via " + connectedWallet.name + " (" + connectedWallet.address + ")";
-    btn.innerHTML =
-      '<span class="w-dot" style="background:' + esc(connectedWallet.dotColor || "#22c55e") + '"></span>' +
-      '<span>' + esc(shortAddr(connectedWallet.address)) + "</span>";
-  } else {
-    btn.classList.remove("is-connected");
-    btn.title = "Connect Phantom, Solflare, Backpack, or OKX Wallet";
-    btn.innerHTML = svgIcon("wallet", "sm") + '<span id="topbar-wallet-label">Connect</span>';
+  if (btn) {
+    if (connectedWallet && connectedWallet.address) {
+      btn.classList.add("is-connected");
+      btn.title = "Connected via " + connectedWallet.name + " (" + connectedWallet.address + ")";
+      btn.innerHTML =
+        '<span class="w-dot" style="background:' + esc(connectedWallet.dotColor || "#22c55e") + '"></span>' +
+        '<span>' + esc(shortAddr(connectedWallet.address)) + "</span>";
+    } else {
+      btn.classList.remove("is-connected");
+      btn.title = "Connect Phantom, Solflare, Backpack, or OKX Wallet";
+      btn.innerHTML = svgIcon("wallet", "sm") + '<span id="topbar-wallet-label">Connect</span>';
+    }
+  }
+
+  const sideBtn = $("#sidebar-wallet-btn");
+  const sideLbl = $("#sidebar-wallet-label");
+  if (sideBtn && sideLbl) {
+    if (connectedWallet && connectedWallet.address) {
+      sideBtn.classList.add("is-connected");
+      sideBtn.title = "Connected via " + connectedWallet.name + " (" + connectedWallet.address + ")";
+      sideLbl.textContent = connectedWallet.name + " · " + shortAddr(connectedWallet.address);
+    } else {
+      sideBtn.classList.remove("is-connected");
+      sideBtn.title = "Connect Phantom, Solflare, Backpack, or OKX Wallet";
+      sideLbl.textContent = "Connect Wallet";
+    }
   }
 }
 
@@ -2573,7 +2947,7 @@ async function connectWalletById(walletId, silent = false) {
       pendingWalletCallback = null;
       if (typeof cb === "function") cb(connectedWallet);
     } else if (state.tab === "portfolio" && !state.wallet) {
-      $("#portfolio-root").innerHTML = portfolioFormHtml();
+      syncPortfolioFormChrome();
     }
     return connectedWallet;
   } catch {
@@ -2592,7 +2966,7 @@ async function disconnectSolanaWallet(fromEvent = false) {
   updateTopbarWalletBtn();
   closeWalletModal();
   if (state.tab === "portfolio" && !state.wallet) {
-    $("#portfolio-root").innerHTML = portfolioFormHtml();
+    syncPortfolioFormChrome();
   }
   toast("Wallet disconnected");
 }
@@ -2625,10 +2999,10 @@ function renderWalletModalBody(mode = "auto") {
   const rows = entries.map((w) => {
     const detected = Boolean(w.provider);
     const badgeCls = detected ? "is-detected" : (mobile ? "is-deeplink" : "");
-    const badgeTxt = detected ? "Detected" : (mobile ? "Open App ↗" : "Install ↗");
+    const badgeTxt = detected ? "Detected" : (mobile ? "Open in App ↗" : "Extension / App ↗");
     const desc = detected
       ? "Ready to connect in browser"
-      : (mobile ? "Open in " + w.name + " app" : "Browser extension & mobile wallet");
+      : (mobile ? "Launch CoinCast inside " + w.name + " mobile app" : "Install browser extension or mobile app");
     return (
       '<button type="button" class="wopt" data-connect-wallet-id="' + esc(w.id) + '">' +
         '<span class="wopt-ico" style="background:' + w.bg + '">' + w.svg + "</span>" +
@@ -2647,7 +3021,11 @@ function renderWalletModalBody(mode = "auto") {
 
   body.innerHTML =
     '<div class="wmodal-title">Connect Solana Wallet</div>' +
-    '<p class="wmodal-sub">Connect Phantom, Solflare, Backpack, or OKX for instant Wallet Radar &amp; In-App Jupiter Swaps.</p>' +
+    '<p class="wmodal-sub">' +
+      (mobile
+        ? "On mobile, tap your wallet below to open CoinCast inside the Phantom, Solflare, Backpack, or OKX in-app browser."
+        : "Connect a Solana browser extension or mobile wallet app for instant Wallet Radar &amp; In-App Jupiter Swaps.") +
+    "</p>" +
     '<div class="wopt-list">' + rows + "</div>" +
     fallbackBtn;
 }
@@ -2816,9 +3194,9 @@ function tokenDetailHtml(d) {
       (safe
         ? '<div class="dl-grid">' +
             (safe.gt_score != null ? statTile("Trust score", gtScoreBadge(safe.gt_score)) : "") +
-            statTile("New minting", authorityBadgeHtml(safe.mint_authority, "key")) +
-            statTile("Wallet freeze", authorityBadgeHtml(safe.freeze_authority, "lock")) +
-            statTile("Honeypot check", honeypotBadgeHtml(safe)) +
+            statTile("New minting", authorityBadgeHtml(safe.mint_authority, "key", Boolean(safe.is_regulated_issuer || d.rwa))) +
+            statTile("Wallet freeze", authorityBadgeHtml(safe.freeze_authority, "lock", Boolean(safe.is_regulated_issuer || d.rwa))) +
+            statTile("Transfer / Sell", honeypotBadgeHtml(safe, d)) +
             (safe.top_10_holders_pct != null ? statTile("Top 10 wallets", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
             (safe.developer_holding_percentage != null ? statTile("Creator holds", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
           "</div>"
@@ -3011,26 +3389,33 @@ async function openTokenDetail(addr) {
   const rwa = ctx.rwaByAddr && ctx.rwaByAddr[addr];
   $("#sheet-body").innerHTML = tokenDetailHtml({ ...live, pnl, safety: safe, rwa });
 
-  const chartLive = await fetchApi("/api/token/" + encodeURIComponent(addr) + "/chart", 15000);
+  const chartLive = await fetchApi("/api/token/" + encodeURIComponent(addr) + "/chart", 15000, { silent: true });
   if (sheetOpen && chartLive && Array.isArray(chartLive.candles) && chartLive.candles.length) {
     const pts = chartLive.candles
       .map((c) => ({ t: c[0] < 1e12 ? c[0] * 1000 : c[0], o: c[1], h: c[2], l: c[3], c: c[4] }))
       .sort((a, b) => a.t - b.t);
+    if (live.price_usd != null && Number.isFinite(Number(live.price_usd)) && pts.length) {
+      const spot = Number(live.price_usd);
+      const lastBar = pts[pts.length - 1];
+      lastBar.c = spot;
+      lastBar.h = Math.max(lastBar.h, spot);
+      lastBar.l = Math.min(lastBar.l, spot);
+    }
     const low = Math.min(...pts.map((p) => p.l));
     const high = Math.max(...pts.map((p) => p.h));
-    const first = pts[0].o;
+    const first = pts[0].c || pts[0].o;
     const last = pts[pts.length - 1].c;
     const pct = first ? ((last - first) / first) * 100 : null;
 
     const sec = document.createElement("div");
     sec.className = "dl-sec";
     sec.innerHTML =
-      '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days</div>" +
+      '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days (4h OHLC)</div>" +
       '<div class="chart-wrap mini"><canvas id="token-chart-canvas"></canvas></div>' +
-      '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
+      '<div class="chart-stats"><span>7d Low: ' + fmtPrice(low) + "</span><span>7d High: " + fmtPrice(high) + "</span><span>7d OHLC: " + chip(pct) + "</span></div>";
     const slot = $("#sheet-chart-slot") || $(".sheet-scroll") || $("#sheet-body");
     slot.appendChild(sec);
-    requestAnimationFrame(() => drawCandles($("#token-chart-canvas"), pts, { height: 145, padR: 46, showTime: true }));
+    requestAnimationFrame(() => drawCandles($("#token-chart-canvas"), pts, { height: 145, padR: 54, showTime: true }));
   }
 }
 
@@ -3147,26 +3532,33 @@ async function openCoinDetail(id) {
   }
   $("#sheet-body").innerHTML = coinDetailHtml(live);
 
-  const chartLive = await fetchApi("/api/coin/" + encodeURIComponent(cid) + "/chart", 15000);
+  const chartLive = await fetchApi("/api/coin/" + encodeURIComponent(cid) + "/chart", 15000, { silent: true });
   if (sheetOpen && chartLive && Array.isArray(chartLive.candles) && chartLive.candles.length) {
     const pts = chartLive.candles
       .map((c) => ({ t: c[0] < 1e12 ? c[0] * 1000 : c[0], o: c[1], h: c[2], l: c[3], c: c[4] }))
       .sort((a, b) => a.t - b.t);
+    if (live.price_usd != null && Number.isFinite(Number(live.price_usd)) && pts.length) {
+      const spot = Number(live.price_usd);
+      const lastBar = pts[pts.length - 1];
+      lastBar.c = spot;
+      lastBar.h = Math.max(lastBar.h, spot);
+      lastBar.l = Math.min(lastBar.l, spot);
+    }
     const low = Math.min(...pts.map((p) => p.l));
     const high = Math.max(...pts.map((p) => p.h));
-    const first = pts[0].o;
+    const first = pts[0].c || pts[0].o;
     const last = pts[pts.length - 1].c;
-    const pct = first ? ((last - first) / first) * 100 : null;
+    const pct = live.change_7d_pct != null ? live.change_7d_pct : (first ? ((last - first) / first) * 100 : null);
 
     const sec = document.createElement("div");
     sec.className = "dl-sec";
     sec.innerHTML =
       '<div class="dl-sec-h">' + svgIcon("activity", "sm") + "Price · Last 7 Days (CoinGecko OHLC)</div>" +
       '<div class="chart-wrap mini"><canvas id="coin-chart-canvas"></canvas></div>' +
-      '<div class="chart-stats"><span>Low: ' + fmtPrice(low) + "</span><span>High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
+      '<div class="chart-stats"><span>7d Low: ' + fmtPrice(low) + "</span><span>7d High: " + fmtPrice(high) + "</span><span>7d: " + chip(pct) + "</span></div>";
     const slot = $("#sheet-chart-slot") || $(".sheet-scroll") || $("#sheet-body");
     slot.appendChild(sec);
-    requestAnimationFrame(() => drawCandles($("#coin-chart-canvas"), pts, { height: 145, padR: 50, showTime: true }));
+    requestAnimationFrame(() => drawCandles($("#coin-chart-canvas"), pts, { height: 145, padR: 54, showTime: true }));
   }
 }
 
@@ -3194,12 +3586,616 @@ const LOADERS = {
   alert: loadAlertsView,
 };
 
-function switchTab(name) {
+function syncDesktopNav() {
+  const activeKey = state.tab === "market"
+    ? (state.marketScope === "global" ? "market-global" : "market-solana")
+    : state.tab;
+  $$("[data-side-nav]").forEach((btn) => {
+    const on = btn.dataset.sideNav === activeKey;
+    btn.classList.toggle("active", on);
+    if (on) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
+}
+
+function fmtSidebarPrice(v, isUsdFloor = false) {
+  if (v == null || !Number.isFinite(Number(v))) return "–";
+  const n = Number(v);
+  if (isUsdFloor || Math.abs(n) >= 10_000) return fmtUsd(n);
+  return fmtPrice(n);
+}
+
+function fmtSidebarPct(v) {
+  if (v == null || !Number.isFinite(Number(v))) return { cls: "", text: "–" };
+  const n = Number(v);
+  if (Math.abs(n) <= 0.05) return { cls: "", text: "0.0%" };
+  const sign = n > 0 ? "+" : "-";
+  const abs = Math.abs(n);
+  const body = abs >= 1000 ? fmtCompact(abs) : numID(abs, 1, 1);
+  return { cls: n > 0 ? "pos" : "neg", text: sign + body + "%" };
+}
+
+function renderSidebarWatchlist() {
+  const box = $("#sidebar-watchlist");
+  if (!box) return;
+
+  const items = getWatchlist();
+  if (!items.length) {
+    box.innerHTML =
+      '<div class="desk-watch-empty">' +
+        '<p class="desk-watch-empty-title">Your watchlist is empty</p>' +
+        '<button type="button" class="desk-watch-empty-cta" data-open-scanner="1">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' +
+          '<span>Add your first token</span>' +
+        "</button>" +
+      "</div>";
+    return;
+  }
+
+  const volTokens = epCache["volume"]?.data?.tokens || [];
+  const gemTokens = epCache["gems"]?.data?.gems || [];
+  const globalTop = epCache["globalMarket"]?.data?.top_coins || [];
+  const nftCols = epCache["nfts"]?.data?.collections || [];
+  const trendsMarket = epCache["trends"]?.data?.market || null;
+
+  const shown = items.slice(0, 3);
+  const rowsHtml = shown.map((item) => {
+    const k = watchItemKey(item);
+    const live = (k && lastWatchLiveByKey[k]) || {};
+
+    if (item.kind === "nft") {
+      const nMatch = nftCols.find((n) => n.id === item.id);
+      const floor = live.floor_price_usd ?? nMatch?.floor_price_usd ?? item.floor_price_usd ?? null;
+      const chg = live.volume_change_24h_pct ?? nMatch?.volume_change_24h_pct ?? item.volume_change_24h_pct ?? null;
+      const img = live.image || live.logo || nMatch?.image || item.logo || null;
+      const titleName = live.name || nMatch?.name || item.name || item.id;
+      const rawSym = live.symbol && live.symbol !== "NFT" ? live.symbol : (item.symbol && item.symbol !== "NFT" ? item.symbol : titleName);
+      const pctObj = fmtSidebarPct(chg);
+      return (
+        '<button type="button" class="desk-watch-item" data-nft-id="' + esc(item.id) + '" title="Inspect ' + esc(titleName) + '">' +
+          avatarHtml(img, rawSym, "sm nft") +
+          '<span class="desk-watch-sym">' + esc(rawSym) + "</span>" +
+          '<span class="desk-watch-nums">' +
+            '<span class="desk-watch-price">' + esc(fmtSidebarPrice(floor, true)) + "</span>" +
+            '<span class="desk-watch-chg' + (pctObj.cls ? " " + pctObj.cls : "") + '">' + esc(pctObj.text) + "</span>" +
+          "</span>" +
+        "</button>"
+      );
+    }
+
+    if (item.kind === "coin") {
+      const cMatch = globalTop.find((c) => c.id === item.id);
+      const isSol = item.id === "solana";
+      const pr = live.price_usd ?? cMatch?.price_usd ?? (isSol ? trendsMarket?.price_usd : null) ?? item.price_usd ?? null;
+      const chg = live.change_24h_pct ?? cMatch?.change_24h_pct ?? (isSol ? trendsMarket?.change_24h_pct : null) ?? item.change_24h_pct ?? null;
+      const sym = String(live.symbol || cMatch?.symbol || item.symbol || item.id).toUpperCase();
+      const img = live.image || live.logo || cMatch?.image || item.logo || (isSol ? SOLANA_LOGO_FALLBACK : null);
+      const titleName = live.name || cMatch?.name || item.name || sym;
+      const pctObj = fmtSidebarPct(chg);
+      return (
+        '<button type="button" class="desk-watch-item" data-global-coin="' + esc(item.id) + '" title="Inspect ' + esc(titleName) + " (" + esc(sym) + ')">' +
+          avatarHtml(img, sym, "sm") +
+          '<span class="desk-watch-sym">' + esc(sym) + "</span>" +
+          '<span class="desk-watch-nums">' +
+            '<span class="desk-watch-price">' + esc(fmtSidebarPrice(pr)) + "</span>" +
+            '<span class="desk-watch-chg' + (pctObj.cls ? " " + pctObj.cls : "") + '">' + esc(pctObj.text) + "</span>" +
+          "</span>" +
+        "</button>"
+      );
+    }
+
+    const addr = item.address || "";
+    const vMatch = volTokens.find((t) => t.token_address === addr);
+    const gMatch = gemTokens.find((g) => (g.base_token_address || g.token_address) === addr);
+    const isSolMint = addr === NATIVE_SOL_ADDR || addr === WRAPPED_SOL_ADDR;
+    const pr = live.price_usd ?? vMatch?.price_usd ?? gMatch?.price_usd ?? (isSolMint ? trendsMarket?.price_usd : null) ?? item.price_usd ?? null;
+    const chg = live.change_24h_pct ?? vMatch?.change_24h_pct ?? gMatch?.change_24h_pct ?? (isSolMint ? trendsMarket?.change_24h_pct : null) ?? item.change_24h_pct ?? null;
+    const rawSym = live.symbol || vMatch?.symbol || gMatch?.base_symbol || gMatch?.symbol || item.symbol;
+    const sym = rawSym && rawSym !== "?" && rawSym !== "–" ? String(rawSym).toUpperCase() : shortAddr(addr);
+    const img = live.image || live.logo || vMatch?.image || gMatch?.image || item.logo || (isSolMint ? SOLANA_LOGO_FALLBACK : null);
+    const titleName = live.name || vMatch?.name || gMatch?.base_name || item.name || sym;
+    const pctObj = fmtSidebarPct(chg);
+    return (
+      '<button type="button" class="desk-watch-item" data-gem-addr="' + esc(addr) + '" title="Inspect ' + esc(titleName) + " (" + esc(sym) + ')">' +
+        avatarHtml(img, sym, "sm") +
+        '<span class="desk-watch-sym">' + esc(sym) + "</span>" +
+        '<span class="desk-watch-nums">' +
+          '<span class="desk-watch-price">' + esc(fmtSidebarPrice(pr)) + "</span>" +
+          '<span class="desk-watch-chg' + (pctObj.cls ? " " + pctObj.cls : "") + '">' + esc(pctObj.text) + "</span>" +
+        "</span>" +
+      "</button>"
+    );
+  }).join("");
+
+  const viewAllHtml = items.length > 3
+    ? '<button type="button" class="desk-watch-more" data-view-watchlist="1" title="View all ' + items.length + ' saved watchlist assets">' +
+        '<span>View all</span>' +
+        '<span class="desk-watch-more-count">' + items.length + " &rarr;</span>" +
+      "</button>"
+    : "";
+
+  box.innerHTML = rowsHtml + viewAllHtml;
+}
+
+async function openTokenScannerFlow() {
+  if (sheetOpen) closeSheet();
+  if (state.tab !== "home") {
+    await switchTab("home");
+  } else if (!$("#token-scan-input")) {
+    await loadHome();
+  }
+  const card = $("#token-scan-card");
+  const input = $("#token-scan-input");
+  if (card) {
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    const bar = $(".cmdbar", card);
+    if (bar) {
+      bar.classList.add("is-spotlight");
+      setTimeout(() => bar.classList.remove("is-spotlight"), 1400);
+    }
+  }
+  if (input) {
+    setTimeout(() => {
+      input.focus({ preventScroll: true });
+      input.select();
+    }, 260);
+  }
+}
+
+async function openFullWatchlistFlow() {
+  if (sheetOpen) closeSheet();
+  if (state.tab !== "home") {
+    await switchTab("home");
+  } else if (!$("#watchlist-box")) {
+    await loadHome();
+  }
+  const target = $(".watch-head") || $("#watchlist-box") || $("#token-scan-card");
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+const QUICK_ALIASES = {
+  sol: { coin: "solana", name: "Solana", symbol: "SOL", image: SOLANA_LOGO_FALLBACK },
+  solana: { coin: "solana", name: "Solana", symbol: "SOL", image: SOLANA_LOGO_FALLBACK },
+  btc: { coin: "bitcoin", name: "Bitcoin", symbol: "BTC" },
+  bitcoin: { coin: "bitcoin", name: "Bitcoin", symbol: "BTC" },
+  eth: { coin: "ethereum", name: "Ethereum", symbol: "ETH" },
+  ethereum: { coin: "ethereum", name: "Ethereum", symbol: "ETH" },
+  bonk: { token: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", name: "Bonk", symbol: "BONK" },
+  jup: { token: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", name: "Jupiter", symbol: "JUP" },
+  jupiter: { token: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", name: "Jupiter", symbol: "JUP" },
+  tslax: { token: "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", name: "Tesla xStock", symbol: "TSLAx" },
+  usdc: { token: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", name: "USD Coin", symbol: "USDC" },
+  usdt: { token: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", name: "Tether", symbol: "USDT" },
+};
+
+function closeAllSearchSuggests() {
+  $$(".search-suggest").forEach((box) => {
+    box.hidden = true;
+    box.innerHTML = "";
+  });
+}
+
+function buildSearchSuggestions(rawQuery) {
+  const raw = String(rawQuery || "").trim().replace(/^#/, "");
+  const addr = extractSolanaAddress(raw);
+  if (addr) {
+    return [
+      {
+        key: "token:" + addr,
+        attr: ' data-suggest-token="' + esc(addr) + '"',
+        symbol: "SPL",
+        name: "Scan Token Safety & 7d Chart",
+        sub: shortAddr(addr),
+        badge: "Token CA",
+        image: null,
+        priceStr: "Scan",
+      },
+      {
+        key: "wallet:" + addr,
+        attr: ' data-suggest-wallet="' + esc(addr) + '"',
+        symbol: "WAL",
+        name: "Inspect Wallet Portfolio & PnL",
+        sub: shortAddr(addr),
+        badge: "Wallet",
+        image: null,
+        priceStr: "Inspect",
+      },
+    ];
+  }
+
+  const ql = raw.toLowerCase();
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (c) => {
+    if (!c || !c.key || seen.has(c.key)) return;
+    seen.add(c.key);
+    candidates.push(c);
+  };
+
+  const volTokens = epCache["volume"]?.data?.tokens || [];
+  const gemTokens = epCache["gems"]?.data?.gems || [];
+  const trendSignals = epCache["trends"]?.data?.signals || [];
+  const trendingPools = epCache["trends"]?.data?.trending || [];
+  const globalTop = epCache["globalMarket"]?.data?.top_coins || [];
+  const nftCols = epCache["nfts"]?.data?.collections || [];
+  const solMarket = epCache["trends"]?.data?.market || null;
+
+  // Always seed core assets first so even cold-boot typing ("s", "so", "bo", "bt") responds in 0ms
+  const solGlobal = globalTop.find((c) => c.id === "solana");
+  const solVol = volTokens.find((t) => String(t.symbol || "").toUpperCase() === "SOL");
+  pushCandidate({
+    key: "coin:solana",
+    attr: ' data-global-coin="solana"',
+    symbol: "SOL",
+    name: "Solana",
+    badge: "Solana",
+    image: solGlobal?.image || solVol?.image || SOLANA_LOGO_FALLBACK,
+    price: solMarket?.price_usd ?? solGlobal?.price_usd ?? solVol?.price_usd ?? null,
+  });
+
+  for (const w of getWatchlist()) {
+    const wk = watchItemKey(w);
+    if (!wk) continue;
+    const live = lastWatchLiveByKey[wk] || {};
+    if (w.kind === "coin") {
+      pushCandidate({
+        key: "coin:" + w.id,
+        attr: ' data-global-coin="' + esc(w.id) + '"',
+        symbol: String(live.symbol || w.symbol || w.id).toUpperCase(),
+        name: live.name || w.name || w.id,
+        badge: "Saved",
+        image: live.image || live.logo || w.logo || null,
+        price: live.price_usd ?? w.price_usd ?? null,
+      });
+    } else if (w.kind === "nft") {
+      pushCandidate({
+        key: "nft:" + w.id,
+        attr: ' data-nft-id="' + esc(w.id) + '"',
+        symbol: "NFT",
+        name: live.name || w.name || w.id,
+        badge: "Saved NFT",
+        image: live.image || live.logo || w.logo || null,
+        price: live.floor_price_usd ?? w.floor_price_usd ?? null,
+        isNft: true,
+      });
+    } else if (w.address) {
+      pushCandidate({
+        key: "token:" + w.address,
+        attr: ' data-gem-addr="' + esc(w.address) + '"',
+        symbol: String(live.symbol || w.symbol || "SPL").toUpperCase(),
+        name: live.name || w.name || w.symbol || "Token",
+        addr: w.address,
+        fdv: live.fdv_usd ?? null,
+        badge: "Saved",
+        image: live.image || live.logo || w.logo || null,
+        price: live.price_usd ?? w.price_usd ?? null,
+      });
+    }
+  }
+
+  for (const t of volTokens) {
+    const sym = String(t.symbol || "").toUpperCase();
+    if (!sym) continue;
+    if (t.id === "solana" || sym === "SOL") continue;
+    const attr = t.token_address
+      ? ' data-gem-addr="' + esc(t.token_address) + '"'
+      : (t.id ? ' data-global-coin="' + esc(t.id) + '"' : "");
+    if (!attr) continue;
+    pushCandidate({
+      key: t.token_address ? "token:" + t.token_address : "coin:" + t.id,
+      attr,
+      symbol: sym,
+      name: t.name || sym,
+      addr: t.token_address || null,
+      fdv: t.market_cap_usd ?? null,
+      badge: "Solana",
+      image: t.image || null,
+      price: t.price_usd ?? null,
+    });
+  }
+
+  for (const p of TOKEN_PRESETS) {
+    pushCandidate({
+      key: "token:" + p.address,
+      attr: ' data-gem-addr="' + esc(p.address) + '"',
+      symbol: p.label.toUpperCase(),
+      name: p.label === "TSLAx" ? "Tesla xStock" : p.label,
+      addr: p.address,
+      badge: "Solana SPL",
+      image: null,
+      price: null,
+    });
+  }
+
+  for (const g of gemTokens) {
+    const addr = g.base_token_address || g.token_address;
+    if (!addr) continue;
+    const sym = String(g.base_symbol || g.symbol || "").toUpperCase();
+    pushCandidate({
+      key: "token:" + addr,
+      attr: ' data-gem-addr="' + esc(addr) + '"',
+      symbol: sym || "GEM",
+      name: g.base_name || g.name || sym || "New Gem",
+      addr,
+      fdv: g.fdv_usd ?? null,
+      liq: g.reserve_in_usd ?? null,
+      badge: "New Gem",
+      image: g.image || null,
+      price: g.price_usd ?? null,
+    });
+  }
+
+  for (const s of [...trendSignals, ...trendingPools]) {
+    const addr = s.base_token_address || s.token_address;
+    if (!addr) continue;
+    const sym = String(s.symbol || s.base_symbol || "").toUpperCase();
+    pushCandidate({
+      key: "token:" + addr,
+      attr: ' data-gem-addr="' + esc(addr) + '"',
+      symbol: sym || "SPL",
+      name: s.name || s.base_name || sym || "Token",
+      addr,
+      fdv: s.fdv_usd ?? null,
+      liq: s.reserve_in_usd ?? null,
+      badge: "Trending",
+      image: s.image || null,
+      price: s.price_usd ?? null,
+    });
+  }
+
+  for (const c of globalTop) {
+    if (!c.id) continue;
+    const isNativeSpl = Boolean(c.is_solana_spotlight && c.solana_address && c.id !== "solana");
+    pushCandidate({
+      key: isNativeSpl ? "token:" + c.solana_address : "coin:" + c.id,
+      attr: isNativeSpl
+        ? ' data-gem-addr="' + esc(c.solana_address) + '"'
+        : ' data-global-coin="' + esc(c.id) + '"',
+      symbol: String(c.symbol || c.id).toUpperCase(),
+      name: c.name || c.id,
+      addr: isNativeSpl ? c.solana_address : null,
+      fdv: c.market_cap_usd ?? c.fdv_usd ?? null,
+      badge: c.is_solana_spotlight ? "Solana" : "Global",
+      image: c.image || null,
+      price: c.price_usd ?? null,
+    });
+  }
+
+  for (const [aliasKey, info] of Object.entries(QUICK_ALIASES)) {
+    if (info.coin) {
+      pushCandidate({
+        key: "coin:" + info.coin,
+        attr: ' data-global-coin="' + esc(info.coin) + '"',
+        symbol: info.symbol,
+        name: info.name,
+        badge: info.coin === "solana" ? "Solana" : "Global",
+        image: info.image || null,
+        price: null,
+      });
+    } else if (info.token) {
+      pushCandidate({
+        key: "token:" + info.token,
+        attr: ' data-gem-addr="' + esc(info.token) + '"',
+        symbol: info.symbol,
+        name: info.name,
+        addr: info.token,
+        badge: "Solana SPL",
+        image: null,
+        price: null,
+      });
+    }
+    if (!aliasKey) continue;
+  }
+
+  for (const n of nftCols) {
+    if (!n.id) continue;
+    pushCandidate({
+      key: "nft:" + n.id,
+      attr: ' data-nft-id="' + esc(n.id) + '"',
+      symbol: String(n.symbol || "NFT").toUpperCase(),
+      name: n.name || n.id,
+      badge: "NFT",
+      image: n.image || null,
+      price: n.floor_price_usd ?? null,
+      isNft: true,
+    });
+  }
+
+  // Track duplicate symbols & highest FDV per symbol so users never confuse a real token with a low-FDV copycat
+  const symStats = new Map();
+  for (const c of candidates) {
+    const s = String(c.symbol || "").toUpperCase();
+    if (!s) continue;
+    const prev = symStats.get(s) || { count: 0, maxFdv: 0 };
+    prev.count += 1;
+    if (c.fdv != null && c.fdv > prev.maxFdv) prev.maxFdv = c.fdv;
+    symStats.set(s, prev);
+  }
+  for (const c of candidates) {
+    const s = String(c.symbol || "").toUpperCase();
+    const st = symStats.get(s);
+    const isDup = Boolean(st && st.count > 1);
+    const isTinyClone = isDup && c.fdv != null && st.maxFdv >= 500_000 && c.fdv < st.maxFdv * 0.02;
+    if (isTinyClone) c.badge = "Low-FDV Clone";
+    if (!c.sub && c.addr && (isDup || c.fdv != null || c.liq != null)) {
+      c.sub = shortAddr(c.addr) +
+        (c.fdv != null ? " · FDV " + fmtUsd(c.fdv) : (c.liq != null ? " · Liq " + fmtUsd(c.liq) : ""));
+    } else if (!c.sub && isDup && c.fdv != null) {
+      c.sub = "MCap/FDV " + fmtUsd(c.fdv);
+    }
+  }
+
+  if (!ql) {
+    return candidates.slice(0, 5);
+  }
+
+  const scored = [];
+  for (const item of candidates) {
+    const symL = String(item.symbol || "").toLowerCase();
+    const nameL = String(item.name || "").toLowerCase();
+    let score = 0;
+    if (symL === ql) score = 100;
+    else if (nameL === ql) score = 95;
+    else if (symL.startsWith(ql)) score = 85;
+    else if (nameL.startsWith(ql)) score = 75;
+    else if (symL.includes(ql)) score = 60;
+    else if (nameL.includes(ql)) score = 50;
+    if (score > 0) {
+      if (item.badge === "Low-FDV Clone") score -= 18;
+      else if (item.fdv != null && item.fdv >= 1_000_000) score += 2;
+      scored.push({ item, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 6).map((s) => s.item);
+}
+
+function renderSearchSuggestionsFor(inputEl) {
+  if (!inputEl) return;
+  const box = inputEl.id === "desk-quick-input" ? $("#desk-suggest-box") : $("#scan-suggest-box");
+  if (!box) return;
+  const val = String(inputEl.value || "").trim();
+  if (!val) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const matches = buildSearchSuggestions(val);
+  if (!matches.length) {
+    const slug = val.toLowerCase();
+    if (COIN_ID_RE.test(slug) && slug.length >= 2) {
+      box.innerHTML =
+        '<button type="button" class="suggest-item is-active" role="option" data-global-coin="' + esc(slug) + '">' +
+          coinIcon(slug.slice(0, 2).toUpperCase(), "sm") +
+          '<span class="suggest-meta"><span class="suggest-name">Look up &ldquo;' + esc(val) + '&rdquo;</span><span class="suggest-sub">Search CoinGecko Global ID</span></span>' +
+          '<span class="suggest-right"><span class="suggest-badge">Search</span></span>' +
+        "</button>";
+      box.hidden = false;
+      return;
+    }
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = matches.map((m, idx) => {
+    const priceTxt = m.priceStr || (m.price != null ? (m.isNft ? fmtUsd(m.price) : fmtSidebarPrice(m.price)) : "");
+    return (
+      '<button type="button" class="suggest-item' + (idx === 0 ? " is-active" : "") + '" role="option"' + m.attr + ">" +
+        avatarHtml(m.image, m.symbol, "sm" + (m.isNft ? " nft" : "")) +
+        '<span class="suggest-meta">' +
+          '<span class="suggest-name">' + esc(m.name) + ' <span class="t1-sub">' + esc(m.symbol) + "</span></span>" +
+          (m.sub ? '<span class="suggest-sub mono">' + esc(m.sub) + "</span>" : "") +
+        "</span>" +
+        '<span class="suggest-right">' +
+          (priceTxt ? '<span class="suggest-price">' + esc(priceTxt) + "</span>" : "") +
+          '<span class="suggest-badge">' + esc(m.badge) + "</span>" +
+        "</span>" +
+      "</button>"
+    );
+  }).join("");
+  box.hidden = false;
+}
+
+async function handleQuickSearch(rawQuery) {
+  const q = String(rawQuery || "").trim().replace(/^#/, "");
+  closeAllSearchSuggests();
+  if (!q) return;
+
+  if (q.toLowerCase().startsWith("token:")) {
+    const mint = extractSolanaAddress(q.slice(6));
+    if (mint) { openTokenDetail(mint); return; }
+  }
+  if (q.toLowerCase().startsWith("wallet:")) {
+    const addr = extractSolanaAddress(q.slice(7));
+    if (addr) { openWallet(addr); return; }
+  }
+  if (q.toLowerCase().startsWith("coin:")) {
+    const cid = q.slice(5).trim().toLowerCase();
+    if (COIN_ID_RE.test(cid)) { openCoinDetail(cid); return; }
+  }
+  if (q.toLowerCase().startsWith("nft:")) {
+    const nid = q.slice(4).trim();
+    if (nid) { openNftDetail(nid); return; }
+  }
+
+  const extractedAddr = extractSolanaAddress(q);
+  if (extractedAddr) {
+    const knownWallet = (connectedWallet && connectedWallet.address === extractedAddr) ||
+      WALLET_PRESETS.some((p) => p.address === extractedAddr) ||
+      getRecentWallets().includes(extractedAddr);
+    if (knownWallet) {
+      openWallet(extractedAddr);
+      return;
+    }
+    const knownToken = extractedAddr === NATIVE_SOL_ADDR ||
+      extractedAddr === WRAPPED_SOL_ADDR ||
+      TOKEN_PRESETS.some((p) => p.address === extractedAddr) ||
+      (epCache["volume"]?.data?.tokens || []).some((t) => t.token_address === extractedAddr) ||
+      (epCache["gems"]?.data?.gems || []).some((g) => (g.base_token_address || g.token_address) === extractedAddr);
+    if (knownToken) {
+      openTokenDetail(extractedAddr);
+      return;
+    }
+    toast("Scanning Solana address…");
+    const probe = await fetchApi("/api/token/" + encodeURIComponent(extractedAddr), 8000);
+    if (probe && (probe.price_usd != null || probe.reserve_in_usd != null || probe.safety != null || probe.pool_address)) {
+      openTokenDetail(extractedAddr);
+    } else {
+      openWallet(extractedAddr);
+    }
+    return;
+  }
+
+  const ql = q.toLowerCase();
+  if (QUICK_ALIASES[ql]) {
+    if (QUICK_ALIASES[ql].token) openTokenDetail(QUICK_ALIASES[ql].token);
+    else openCoinDetail(QUICK_ALIASES[ql].coin);
+    return;
+  }
+
+  // Use best scored suggestion match (supports partial/prefix symbol & coin name matching identically on desktop & mobile!)
+  const best = buildSearchSuggestions(q)[0];
+  if (best) {
+    const gemMatch = best.attr.match(/data-gem-addr="([^"]+)"/);
+    if (gemMatch) { openTokenDetail(gemMatch[1]); return; }
+    const coinMatch = best.attr.match(/data-global-coin="([^"]+)"/);
+    if (coinMatch) { openCoinDetail(coinMatch[1]); return; }
+    const nftMatch = best.attr.match(/data-nft-id="([^"]+)"/);
+    if (nftMatch) { openNftDetail(nftMatch[1]); return; }
+  }
+
+  const slug = ql.replace(/\s+/g, "-");
+  if (COIN_ID_RE.test(slug) && slug.length >= 2) {
+    openCoinDetail(slug);
+    return;
+  }
+  toast("No match found — enter a coin symbol (SOL, BONK, BTC) or a 32–44 char Solana address.");
+}
+
+function tabHashFor(name) {
+  if (name === "portfolio") return state.wallet ? "#" + state.wallet : "#wallet";
+  if (name === "market") return state.marketScope === "global" ? "#global" : "#market";
+  if (name === "alert") return "#signals";
+  return "#forecast";
+}
+
+function switchTab(name, { updateHash = true } = {}) {
   state.tab = name;
   $$(".view").forEach((el) => el.classList.toggle("active", el.dataset.view === name));
   $$(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  $("#app").scrollTo({ top: 0, behavior: "smooth" });
-  LOADERS[name]();
+  syncDesktopNav();
+  if (updateHash) {
+    const wantHash = tabHashFor(name);
+    if (location.hash !== wantHash) {
+      history.replaceState(null, "", wantHash);
+    }
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  const appEl = $("#app");
+  if (appEl && appEl.scrollTop > 0) appEl.scrollTo({ top: 0, behavior: "smooth" });
+  return LOADERS[name]();
 }
 
 let toastTimer = null;
@@ -3212,12 +4208,21 @@ function toast(msg) {
 }
 
 function openWallet(addr) {
-  const trimmed = String(addr || "").trim();
-  if (!SOLANA_ADDR_RE.test(trimmed)) {
+  const extracted = extractSolanaAddress(addr);
+  if (!extracted) {
+    const errEl = $("#wallet-form-err");
+    if (errEl) {
+      errEl.textContent = "Enter a valid Solana wallet address (32–44 base58 characters).";
+      errEl.style.display = "block";
+    }
+    const input = $("#wallet-input");
+    if (input) input.focus();
     toast("Enter a valid Solana address (32–44 base58 chars).");
     return;
   }
-  state.wallet = trimmed;
+  const errEl = $("#wallet-form-err");
+  if (errEl) errEl.style.display = "none";
+  state.wallet = extracted;
   showDustHoldings = false;
   if (state.tab !== "portfolio") switchTab("portfolio");
   else loadPortfolioView();
@@ -3228,7 +4233,109 @@ function bindEvents() {
     b.addEventListener("click", () => switchTab(b.dataset.tab));
   });
 
+  const deskQuickForm = $("#desk-quick-form");
+  if (deskQuickForm) {
+    deskQuickForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = $("#desk-quick-input");
+      const val = input ? input.value : "";
+      if (!val.trim()) {
+        if (input) input.focus();
+        return;
+      }
+      handleQuickSearch(val);
+    });
+  }
+
+  // Handle autocomplete item clicks on pointerdown/mousedown BEFORE focus or background updates can detach the element
+  document.addEventListener("mousedown", (e) => {
+    const sugBtn = e.target.closest(".suggest-item");
+    if (!sugBtn) return;
+    e.preventDefault();
+    sugBtn.dataset.suggestPressed = "1";
+    activateSuggestionItem(sugBtn);
+  });
+
+  document.addEventListener("focusin", (e) => {
+    if (e.target && (e.target.id === "desk-quick-input" || e.target.id === "token-scan-input")) {
+      if (e.target.value && e.target.value.trim()) {
+        renderSearchSuggestionsFor(e.target);
+      }
+    }
+  });
+
   document.addEventListener("click", (e) => {
+    if (!e.target.closest("#desk-search-wrap, #token-scan-form")) {
+      closeAllSearchSuggests();
+    }
+
+    if (e.target.closest("#mobile-search-btn")) {
+      openTokenScannerFlow();
+      return;
+    }
+
+    const suggestTokenBtn = e.target.closest("[data-suggest-token]");
+    if (suggestTokenBtn) {
+      e.preventDefault();
+      closeAllSearchSuggests();
+      openTokenDetail(suggestTokenBtn.dataset.suggestToken);
+      return;
+    }
+
+    const suggestWalletBtn = e.target.closest("[data-suggest-wallet]");
+    if (suggestWalletBtn) {
+      e.preventDefault();
+      closeAllSearchSuggests();
+      openWallet(suggestWalletBtn.dataset.suggestWallet);
+      return;
+    }
+
+    const quickWatchBtn = e.target.closest("[data-quick-watch]");
+    if (quickWatchBtn) {
+      const key = quickWatchBtn.dataset.quickWatch;
+      const meta = watchMetaRegistry[key] || normalizeWatchItem(key);
+      if (meta) {
+        const added = toggleWatchlistItem(meta);
+        syncWatchButtons(key, added);
+        toast(added ? "Saved to Watchlist" : "Removed from Watchlist");
+        refreshWatchlistBox();
+      }
+      return;
+    }
+
+    if (e.target.closest("[data-open-scanner]")) {
+      openTokenScannerFlow();
+      return;
+    }
+
+    if (e.target.closest("[data-view-watchlist]")) {
+      openFullWatchlistFlow();
+      return;
+    }
+
+    const sideNavBtn = e.target.closest("[data-side-nav]");
+    if (sideNavBtn) {
+      const target = sideNavBtn.dataset.sideNav;
+      if (target === "market-solana") {
+        const changed = state.marketScope !== "solana";
+        state.marketScope = "solana";
+        syncDesktopNav();
+        if (location.hash !== "#market") history.replaceState(null, "", "#market");
+        if (state.tab !== "market") switchTab("market");
+        else if (changed) loadMarket();
+      } else if (target === "market-global") {
+        const changed = state.marketScope !== "global";
+        state.marketScope = "global";
+        syncDesktopNav();
+        if (location.hash !== "#global") history.replaceState(null, "", "#global");
+        if (state.tab !== "market") switchTab("market");
+        else if (changed) loadMarket();
+      } else if (target && LOADERS[target]) {
+        switchTab(target);
+      }
+      return;
+    }
+
     const weatherDayBtn = e.target.closest("[data-weather-date]");
     if (weatherDayBtn) {
       const picked = weatherDayBtn.dataset.weatherDate;
@@ -3243,7 +4350,7 @@ function bindEvents() {
       return;
     }
 
-    if (e.target.closest("#weather-reset-today")) {
+    if (e.target.closest("#weather-reset-today, [data-weather-reset]")) {
       selectedWeatherDate = null;
       const gr = epCache["greed"] && epCache["greed"].data;
       const card = $("#weather-hero-card");
@@ -3288,15 +4395,84 @@ function bindEvents() {
 
     const alertToggleBtn = e.target.closest("#watch-alert-toggle");
     if (alertToggleBtn) {
+      watchAlertDrawerOpen = !watchAlertDrawerOpen;
+      const drawer = $("#watch-alert-drawer");
+      if (drawer) drawer.hidden = !watchAlertDrawerOpen;
+      alertToggleBtn.setAttribute("aria-expanded", watchAlertDrawerOpen ? "true" : "false");
+      return;
+    }
+
+    if (e.target.closest("#watch-alert-power")) {
       const cur = getWatchAlertPrefs();
       const next = { ...cur, enabled: !cur.enabled };
       setWatchAlertPrefs(next);
-      if (next.enabled && "Notification" in window && Notification.permission === "default") {
-        Notification.requestPermission().catch(() => {});
-      }
       toast(next.enabled
-        ? "Watchlist Alerts ON (±" + next.thresholdPct + "% move or >20% liq drop)"
+        ? "In-tab Alerts ON (±" + next.thresholdPct + "% move, >20% liq drop & targets)"
         : "Watchlist Alerts paused");
+      refreshWatchlistBox();
+      return;
+    }
+
+    if (e.target.closest("#watch-alert-test")) {
+      const msg = "Sample alert triggered: SOL ±" + getWatchAlertPrefs().thresholdPct + "% watchlist check works in this tab.";
+      toast("Test Alert: " + msg);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification("CoinCast Test Alert", { body: msg, icon: "/icon-512.png" }); } catch { /* ignore */ }
+      }
+      return;
+    }
+
+    if (e.target.closest("#watch-push-perm-btn")) {
+      if ("Notification" in window) {
+        Notification.requestPermission().then((perm) => {
+          toast(perm === "granted" ? "In-tab browser notifications allowed" : "Browser notifications: " + perm);
+          refreshWatchlistBox();
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    const threshBtn = e.target.closest("[data-alert-thresh]");
+    if (threshBtn) {
+      const pct = Number(threshBtn.dataset.alertThresh);
+      if (pct > 0) {
+        const cur = getWatchAlertPrefs();
+        const next = { ...cur, enabled: true, thresholdPct: pct };
+        setWatchAlertPrefs(next);
+        toast("Alert volatility trigger set to ±" + pct + "%");
+        refreshWatchlistBox();
+      }
+      return;
+    }
+
+    if (e.target.closest("#alert-target-save")) {
+      const selEl = $("#alert-target-asset");
+      const priceEl = $("#alert-target-price");
+      const assetKey = selEl ? selEl.value : "";
+      const tp = priceEl ? Number(priceEl.value) : NaN;
+      if (!assetKey || !Number.isFinite(tp) || tp <= 0) {
+        toast("Enter a valid target USD price greater than 0.");
+        return;
+      }
+      const cur = getWatchAlertPrefs();
+      const curLive = lastWatchLiveByKey[assetKey];
+      const curPrice = curLive?.price_usd;
+      const dir = curPrice != null && tp < curPrice ? "below" : "above";
+      const targets = { ...(cur.targets || {}), [assetKey]: { price: tp, dir, triggered: false } };
+      setWatchAlertPrefs({ ...cur, enabled: true, targets });
+      toast("Price target set (" + (dir === "below" ? "≤ " : "≥ ") + fmtPrice(tp) + ") — Alerts ON");
+      refreshWatchlistBox();
+      return;
+    }
+
+    const clearTargetBtn = e.target.closest("[data-clear-target]");
+    if (clearTargetBtn) {
+      const tKey = clearTargetBtn.dataset.clearTarget;
+      const cur = getWatchAlertPrefs();
+      const targets = { ...(cur.targets || {}) };
+      delete targets[tKey];
+      setWatchAlertPrefs({ ...cur, targets });
+      toast("Removed price target");
       refreshWatchlistBox();
       return;
     }
@@ -3328,6 +4504,10 @@ function bindEvents() {
       const nextScope = scopeBtn.dataset.marketScope === "global" ? "global" : "solana";
       if (state.marketScope !== nextScope) {
         state.marketScope = nextScope;
+        syncDesktopNav();
+        if (state.tab === "market") {
+          history.replaceState(null, "", tabHashFor("market"));
+        }
         loadMarket();
       }
       return;
@@ -3367,41 +4547,52 @@ function bindEvents() {
 
     const homeWalletBtn = e.target.closest("[data-open-wallet]");
     if (homeWalletBtn) {
+      e.preventDefault();
+      closeAllSearchSuggests();
       openWallet(homeWalletBtn.dataset.openWallet);
       return;
     }
 
     const g = e.target.closest("[data-goto]");
     if (g) {
+      e.preventDefault();
       switchTab(g.dataset.goto);
       return;
     }
 
     const gemRowEl = e.target.closest("[data-gem-addr]");
     if (gemRowEl && gemRowEl.dataset.gemAddr) {
+      e.preventDefault();
+      closeAllSearchSuggests();
       openTokenDetail(gemRowEl.dataset.gemAddr);
       return;
     }
 
     const globalCoinEl = e.target.closest("[data-global-coin]");
     if (globalCoinEl && globalCoinEl.dataset.globalCoin) {
+      e.preventDefault();
+      closeAllSearchSuggests();
       openCoinDetail(globalCoinEl.dataset.globalCoin);
       return;
     }
 
     const volCoinEl = e.target.closest("[data-vol-coin]");
     if (volCoinEl && volCoinEl.dataset.volCoin) {
+      e.preventDefault();
+      closeAllSearchSuggests();
       openCoinDetail(volCoinEl.dataset.volCoin);
       return;
     }
 
-    const nftRowEl = e.target.closest(".row[data-nft-id]");
-    if (nftRowEl && nftRowEl.dataset.nftId) {
+    const nftRowEl = e.target.closest("[data-nft-id]");
+    if (nftRowEl && nftRowEl.dataset.nftId && !nftRowEl.hasAttribute("data-watch-key")) {
+      e.preventDefault();
+      closeAllSearchSuggests();
       openNftDetail(nftRowEl.dataset.nftId);
       return;
     }
 
-    if (e.target.closest("#topbar-wallet-btn")) {
+    if (e.target.closest("#topbar-wallet-btn, #sidebar-wallet-btn")) {
       openWalletModal({ mode: "auto" });
       return;
     }
@@ -3442,10 +4633,58 @@ function bindEvents() {
     if (e.target && e.target.id === "swap-sol-amount") {
       $$("[data-swap-amt]").forEach((b) => b.classList.toggle("is-on", b.dataset.swapAmt === e.target.value));
       debouncedSwapQuote();
+      return;
+    }
+    if (e.target && (e.target.id === "desk-quick-input" || e.target.id === "token-scan-input")) {
+      renderSearchSuggestionsFor(e.target);
+      return;
+    }
+    if (e.target && e.target.id === "wallet-input") {
+      const errEl = $("#wallet-form-err");
+      if (errEl) errEl.style.display = "none";
     }
   });
 
   document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && String(e.key || "").toLowerCase() === "k") {
+      e.preventDefault();
+      const quickInput = $("#desk-quick-input");
+      if (quickInput && quickInput.offsetParent !== null) {
+        quickInput.focus();
+        quickInput.select();
+      } else {
+        openTokenScannerFlow();
+      }
+      return;
+    }
+    if (e.target && (e.target.id === "desk-quick-input" || e.target.id === "token-scan-input")) {
+      const box = e.target.id === "desk-quick-input" ? $("#desk-suggest-box") : $("#scan-suggest-box");
+      if (box && !box.hidden) {
+        const items = $$(".suggest-item", box);
+        if (items.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          e.preventDefault();
+          const curIdx = Math.max(0, items.findIndex((el) => el.classList.contains("is-active")));
+          const nextIdx = e.key === "ArrowDown"
+            ? (curIdx + 1) % items.length
+            : (curIdx - 1 + items.length) % items.length;
+          items.forEach((el, idx) => el.classList.toggle("is-active", idx === nextIdx));
+          return;
+        }
+        if (items.length && e.key === "Enter") {
+          const activeItem = items.find((el) => el.classList.contains("is-active"));
+          if (activeItem) {
+            e.preventDefault();
+            activeItem.click();
+            return;
+          }
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeAllSearchSuggests();
+          return;
+        }
+      }
+    }
     if (e.key === "Escape") {
       if (walletModalOpen) {
         pendingWalletCallback = null;
@@ -3460,12 +4699,12 @@ function bindEvents() {
     if (e.target && e.target.id === "token-scan-form") {
       e.preventDefault();
       const input = $("#token-scan-input");
-      const mint = (input ? input.value : "").trim();
-      if (!SOLANA_ADDR_RE.test(mint)) {
-        toast("Enter a valid Solana token mint address (32–44 base58 chars).");
+      const raw = (input ? input.value : "").trim();
+      if (!raw) {
+        if (input) input.focus();
         return;
       }
-      openTokenDetail(mint);
+      handleQuickSearch(raw);
     }
   });
 
@@ -3478,6 +4717,7 @@ function bindEvents() {
   $("#portfolio-root").addEventListener("click", (e) => {
     const presetBtn = e.target.closest("[data-preset-wallet]");
     if (presetBtn) {
+      e.preventDefault();
       openWallet(presetBtn.dataset.presetWallet);
       return;
     }
@@ -3504,8 +4744,15 @@ function bindEvents() {
     if (e.target.closest("#change-wallet")) {
       state.wallet = null;
       pfSrc = null;
+      pfAddr = null;
+      pfData = null;
+      pfContext = null;
       history.replaceState(null, "", location.pathname);
       loadPortfolioView();
+      requestAnimationFrame(() => {
+        const wIn = $("#wallet-input");
+        if (wIn) wIn.focus();
+      });
     }
   });
 }
@@ -3546,12 +4793,59 @@ function scheduleCardDepth() {
   });
 }
 
+function activateSuggestionItem(sugBtn) {
+  if (!sugBtn) return;
+  closeAllSearchSuggests();
+  if (sugBtn.dataset.suggestToken) {
+    openTokenDetail(sugBtn.dataset.suggestToken);
+  } else if (sugBtn.dataset.suggestWallet) {
+    openWallet(sugBtn.dataset.suggestWallet);
+  } else if (sugBtn.dataset.gemAddr) {
+    openTokenDetail(sugBtn.dataset.gemAddr);
+  } else if (sugBtn.dataset.globalCoin) {
+    openCoinDetail(sugBtn.dataset.globalCoin);
+  } else if (sugBtn.dataset.nftId) {
+    openNftDetail(sugBtn.dataset.nftId);
+  }
+}
+
 function applyHashRoute(forceLoad = false) {
   const rawHash = location.hash.replace(/^#/, "").trim();
+  const slug = rawHash.toLowerCase();
+  if (slug === "wallet" || slug === "portfolio" || slug === "wallet-radar") {
+    if (forceLoad || state.tab !== "portfolio") switchTab("portfolio", { updateHash: false });
+    return true;
+  }
+  if (slug === "market" || slug === "solana" || slug === "solana-market") {
+    const scopeChanged = state.marketScope !== "solana";
+    state.marketScope = "solana";
+    if (forceLoad || state.tab !== "market") switchTab("market", { updateHash: false });
+    else if (scopeChanged) loadMarket();
+    return true;
+  }
+  if (slug === "global" || slug === "global-market" || slug === "all-market") {
+    const scopeChanged = state.marketScope !== "global";
+    state.marketScope = "global";
+    if (forceLoad || state.tab !== "market") switchTab("market", { updateHash: false });
+    else if (scopeChanged) loadMarket();
+    return true;
+  }
+  if (slug === "signals" || slug === "trend-signals" || slug === "alerts" || slug === "alert") {
+    if (forceLoad || state.tab !== "alert") switchTab("alert", { updateHash: false });
+    return true;
+  }
+  if (slug === "forecast" || slug === "home") {
+    if (forceLoad || state.tab !== "home") switchTab("home", { updateHash: false });
+    return true;
+  }
+  if (slug === "scanner" || slug === "token-scanner") {
+    openTokenScannerFlow();
+    return true;
+  }
   if (rawHash.startsWith("token:")) {
     const mint = rawHash.slice(6).trim();
     if (SOLANA_ADDR_RE.test(mint)) {
-      if (forceLoad || state.tab !== "home") switchTab("home");
+      if (forceLoad || state.tab !== "home") switchTab("home", { updateHash: false });
       openTokenDetail(mint);
       return true;
     }
@@ -3560,7 +4854,7 @@ function applyHashRoute(forceLoad = false) {
     let nftId = "";
     try { nftId = decodeURIComponent(rawHash.slice(4).trim()); } catch { nftId = rawHash.slice(4).trim(); }
     if (nftId) {
-      if (forceLoad || state.tab !== "home") switchTab("home");
+      if (forceLoad || state.tab !== "home") switchTab("home", { updateHash: false });
       openNftDetail(nftId);
       return true;
     }
@@ -3571,7 +4865,7 @@ function applyHashRoute(forceLoad = false) {
     if (COIN_ID_RE.test(coinId)) {
       if (forceLoad || state.tab !== "market") {
         state.marketScope = "global";
-        switchTab("market");
+        switchTab("market", { updateHash: false });
       }
       openCoinDetail(coinId);
       return true;
@@ -3833,7 +5127,7 @@ function createLiquidGlassRenderer(starCanvas) {
         pendingUpload = false;
       }
 
-      const hosts = document.querySelectorAll(".view.active .card:not(.is-loading), .view.active .market-scope-bar, .tabbar");
+      const hosts = document.querySelectorAll(".view.active .card:not(.is-loading), .view.active .market-scope-bar, .tabbar, .desk-sidebar, .desk-search");
       if (!hosts.length) return;
 
       const baseDpr = Math.min(window.devicePixelRatio || 1, 1.65);
@@ -3858,7 +5152,11 @@ function createLiquidGlassRenderer(starCanvas) {
 
         const radius = host.classList.contains("tabbar")
           ? rect.height * 0.5
-          : (host.classList.contains("market-scope-bar") ? 22 : 28);
+          : host.classList.contains("desk-search")
+            ? 16
+            : host.classList.contains("market-scope-bar")
+              ? 22
+              : 28;
         const clampedR = Math.min(radius, rect.width * 0.5, rect.height * 0.5);
         const [tr, tg, tb, ta] = tintForCard(host);
 
@@ -4065,12 +5363,14 @@ function initStarfield() {
   resize();
   startLoop();
 
+  const syncOnScroll = () => {
+    scrollY = window.scrollY || document.documentElement.scrollTop || (appEl ? appEl.scrollTop : 0) || 0;
+    scheduleGlassSync();
+  };
   const appEl = document.getElementById("app");
+  window.addEventListener("scroll", syncOnScroll, { passive: true });
   if (appEl) {
-    appEl.addEventListener("scroll", () => {
-      scrollY = appEl.scrollTop;
-      scheduleGlassSync();
-    }, { passive: true });
+    appEl.addEventListener("scroll", syncOnScroll, { passive: true });
   }
   const viewsEl = document.querySelector(".views");
   if (viewsEl) {
@@ -4122,8 +5422,12 @@ function init() {
   setTimeout(dismissSplash, 5000);
   bindEvents();
   updateTopbarWalletBtn();
+  renderSidebarWatchlist();
   if (!applyHashRoute(true)) {
     switchTab("home");
+  }
+  if (state.tab !== "home" && getWatchlist().length) {
+    refreshWatchlistBox(true);
   }
 
   // Eagerly restore trusted Solana wallet session (Phantom, Solflare, Backpack, OKX) without popup
@@ -4136,13 +5440,23 @@ function init() {
   setInterval(() => {
     Object.keys(epCache).forEach((k) => { epCache[k].force = true; });
     pfTs = 0;
-    LOADERS[state.tab]();
-    if (state.tab !== "home" && getWatchAlertPrefs().enabled) {
+    const scanFocused = document.activeElement &&
+      (document.activeElement.id === "token-scan-input" || document.activeElement.id === "desk-quick-input");
+    const suggestOpen = Boolean($(".search-suggest:not([hidden])"));
+    if (state.tab === "portfolio" && !state.wallet) {
+      // Do not wipe Wallet Radar input on background interval
+    } else if (state.tab === "home" && (scanFocused || suggestOpen)) {
+      // Defer home redraw while user is actively interacting with Token Scanner search/dropdown
+    } else {
+      LOADERS[state.tab]();
+    }
+    if (state.tab !== "home" && (getWatchAlertPrefs().enabled || getWatchlist().length)) {
       refreshWatchlistBox(true);
     }
   }, REFRESH_MS);
 
   const app = $("#app");
+  window.addEventListener("scroll", scheduleCardDepth, { passive: true });
   if (app) app.addEventListener("scroll", scheduleCardDepth, { passive: true });
 
   window.addEventListener("hashchange", () => applyHashRoute(false));

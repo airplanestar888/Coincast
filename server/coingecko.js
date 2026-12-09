@@ -451,25 +451,42 @@ async function getPortfolio(address) {
   const holdings = mergedRows
     // Empty token accounts (balance exactly 0) add noise, not information.
     .filter((token) => !(num(token.balance) === 0 && (num(token.value_usd) ?? 0) === 0))
-    .map((token) => ({
-      symbol: token.symbol ?? null,
-      name: token.name ?? null,
-      token_address: token.address ?? null,
-      token_type: token.token_type ?? null,
-      coingecko_id: token.coingecko_coin_id ?? null,
-      image:
-        token.address === '11111111111111111111111111111111' ||
-        token.address === 'So11111111111111111111111111111111111111112'
-          ? SOLANA_ICON_URL
-          : validImageUrl(token.image_url, token.logo),
-      balance: num(token.balance),
-      price_usd: num(token.price_usd),
-      value_usd: num(token.value_usd),
-      reserve_in_usd: num(token.total_reserve_in_usd),
-      change_24h_pct: num(token.h24_price_change_percentage),
-    }))
-    // Biggest position first: that is the only order a first-time user can read.
-    .sort((a, b) => (b.value_usd ?? 0) - (a.value_usd ?? 0));
+    .map((token) => {
+      const addr = token.address ?? null;
+      const sym = token.symbol ?? null;
+      const valUsd = num(token.value_usd);
+      const resUsd = num(token.total_reserve_in_usd);
+      const spoof = isSpoofedCanonicalMint(sym, addr);
+      const illiquid = spoof || valUsd === null || (resUsd !== null && resUsd < 100);
+      return {
+        symbol: sym,
+        name: token.name ?? null,
+        token_address: addr,
+        token_type: token.token_type ?? null,
+        coingecko_id: token.coingecko_coin_id ?? null,
+        image:
+          addr === '11111111111111111111111111111111' ||
+          addr === 'So11111111111111111111111111111111111111112'
+            ? SOLANA_ICON_URL
+            : spoof
+              ? null
+              : validImageUrl(token.image_url, token.logo),
+        balance: num(token.balance),
+        price_usd: spoof ? null : num(token.price_usd),
+        value_usd: spoof ? null : valUsd,
+        reserve_in_usd: resUsd,
+        change_24h_pct: spoof ? null : num(token.h24_price_change_percentage),
+        is_spoof_symbol: spoof,
+        is_unpriced_or_illiquid: illiquid,
+      };
+    })
+    // Priced liquid positions first (largest USD value first), followed by dust / unpriced / spoof tokens.
+    .sort((a, b) => {
+      if (a.is_unpriced_or_illiquid !== b.is_unpriced_or_illiquid) {
+        return a.is_unpriced_or_illiquid ? 1 : -1;
+      }
+      return (b.value_usd ?? -1) - (a.value_usd ?? -1);
+    });
 
   const shown = holdings.slice(0, MAX_HOLDINGS).map((holding) => ({
     ...holding,
@@ -501,10 +518,77 @@ async function getPortfolio(address) {
 // (USDT, USDC, LINK…). These symbols are stripped out of the "native" number so
 // the app can show both figures honestly instead of pretending the category is
 // pure Solana activity.
-const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC']);
+const STABLECOINS = new Set(['USDT', 'USDC', 'USDS', 'USD1', 'DAI', 'FDUSD', 'PYUSD', 'USDE', 'EURC', 'USDG']);
 const MAX_TOKENS = 25;
 const SOLANA_MINT_MAP_TTL_MS = 6 * 3_600_000;
 const PLATFORM_COLD_WAIT_MS = 1_500;
+
+// Canonical Solana contract addresses for major tickers commonly spoofed by scam airdrops & fake pools.
+const CANONICAL_SOLANA_SYMBOL_MINTS = new Map([
+  ['SOL', new Set(['11111111111111111111111111111111', 'So11111111111111111111111111111111111111112'])],
+  ['WSOL', new Set(['So11111111111111111111111111111111111111112'])],
+  ['USDC', new Set(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'])],
+  ['USDT', new Set(['Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'])],
+  ['PYUSD', new Set(['2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo'])],
+  ['USDS', new Set(['USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA'])],
+  ['USD1', new Set(['USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB'])],
+  ['EURC', new Set(['HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr'])],
+]);
+
+// Regulated fiat-backed stablecoin mints where issuer mint/freeze authority is standard compliance, not a rug flag.
+const REGULATED_STABLECOIN_MINTS = new Set([
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // Circle USDC
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', // Tether USDT
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', // PayPal PYUSD
+  'USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA', // Sky USDS
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB', // USD1
+  'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', // Circle EURC
+]);
+
+let cachedRwaMap = null;
+let cachedRwaAt = 0;
+let lastSolSpot = { price_usd: null, change_24h_pct: null, ts: 0 };
+
+function recordSolSpot(priceUsd, change24hPct = null) {
+  const p = num(priceUsd);
+  if (p !== null && p > 0) {
+    lastSolSpot = {
+      price_usd: p,
+      change_24h_pct: num(change24hPct) ?? lastSolSpot.change_24h_pct,
+      ts: Date.now(),
+    };
+  }
+}
+
+async function getLiveSolSpot() {
+  if (lastSolSpot.price_usd && Date.now() - lastSolSpot.ts < 60_000) {
+    return lastSolSpot;
+  }
+  try {
+    const rows = await coinMarkets({ ids: 'solana', perPage: 1, page: 1 });
+    const sol = Array.isArray(rows) ? rows[0] : null;
+    if (sol) {
+      recordSolSpot(sol.current_price, sol.price_change_percentage_24h_in_currency);
+    }
+  } catch {
+    /* keep previous lastSolSpot if available */
+  }
+  return lastSolSpot;
+}
+
+function isSpoofedCanonicalMint(symbol, address) {
+  const sym = String(symbol ?? '').trim().toUpperCase();
+  const allowed = CANONICAL_SOLANA_SYMBOL_MINTS.get(sym);
+  if (!allowed || !address) return false;
+  return !allowed.has(address);
+}
+
+function isRegulatedIssuerMint(address) {
+  if (!address) return false;
+  if (REGULATED_STABLECOIN_MINTS.has(address)) return true;
+  if (cachedRwaMap && cachedRwaMap[address]) return true;
+  return false;
+}
 
 const SEED_SOLANA_MINTS = [
   ['solana', 'So11111111111111111111111111111111111111112'],
@@ -627,6 +711,11 @@ async function getVolume() {
     .filter((coin) => !STABLECOINS.has(String(coin.symbol ?? '').toUpperCase()))
     .reduce((sum, coin) => sum + (num(coin.total_volume) ?? 0), 0);
 
+  const solMarketRow = markets.find((c) => c.id === 'solana');
+  if (solMarketRow) {
+    recordSolSpot(solMarketRow.current_price, solMarketRow.price_change_percentage_24h_in_currency);
+  }
+
   const tokens = markets.slice(0, MAX_TOKENS).map((coin) => ({
     id: coin.id,
     token_address: mintMap.get(coin.id) ?? null,
@@ -732,6 +821,11 @@ async function getGlobalMarket() {
   if (!Array.isArray(markets)) throw new UpstreamError('Unexpected /coins/markets payload');
   const gData = globalRes?.data ?? {};
   const { map: mintMap, nativeSet } = platformData;
+
+  const solGlobalRow = markets.find((c) => c.id === 'solana');
+  if (solGlobalRow) {
+    recordSolSpot(solGlobalRow.current_price, solGlobalRow.price_change_percentage_24h_in_currency);
+  }
 
   const shaped = markets.map((c) => shapeGlobalMarketCoin(c, mintMap, nativeSet));
   const topCoins = shaped.slice(0, GLOBAL_TOP_COINS);
@@ -1071,6 +1165,7 @@ async function getToken(address) {
     pool_created_at: poolCreatedAt,
     age_hours: hoursSince(poolCreatedAt),
     holders: num(cgAttrs?.holders?.count),
+    rwa: cachedRwaMap?.[resolvedAddress] ?? null,
     safety: cgAttrs ? shapeTokenSafety(cgAttrs, resolvedAddress) : null,
   };
 }
@@ -1140,16 +1235,17 @@ function isFlagYes(value) {
   return parseTriFlag(value) === true;
 }
 
-function safetyFlagsFor(attrs) {
+function safetyFlagsFor(attrs, regulated = false) {
   const flags = [];
-  if (isFlagYes(attrs.mint_authority)) flags.push('mint_authority');
-  if (isFlagYes(attrs.freeze_authority)) flags.push('freeze_authority');
+  if (!regulated && isFlagYes(attrs.mint_authority)) flags.push('mint_authority');
+  if (!regulated && isFlagYes(attrs.freeze_authority)) flags.push('freeze_authority');
   if (isFlagYes(attrs.is_honeypot)) flags.push('honeypot');
   return flags;
 }
 
 /** Normalizes CoinGecko on-chain token info safety attributes into one tri-state shape (true | false | null). */
-function shapeTokenSafety(attrs, address) {
+function shapeTokenSafety(attrs, address, regulatedOverride = null) {
+  const isRegulated = regulatedOverride !== null ? Boolean(regulatedOverride) : isRegulatedIssuerMint(address);
   if (!attrs) {
     return {
       address,
@@ -1157,6 +1253,7 @@ function shapeTokenSafety(attrs, address) {
       name: null,
       image: null,
       safety_verified: false,
+      is_regulated_issuer: isRegulated,
       gt_score: null,
       gt_verified: false,
       is_honeypot: null,
@@ -1172,6 +1269,9 @@ function shapeTokenSafety(attrs, address) {
   const mintTri = parseTriFlag(attrs.mint_authority);
   const freezeTri = parseTriFlag(attrs.freeze_authority);
   const hpTri = parseTriFlag(attrs.is_honeypot);
+  const issuerAuthorities = [];
+  if (isRegulated && mintTri === true) issuerAuthorities.push('mint_authority');
+  if (isRegulated && freezeTri === true) issuerAuthorities.push('freeze_authority');
   return {
     address,
     symbol: attrs.symbol ?? null,
@@ -1181,6 +1281,8 @@ function shapeTokenSafety(attrs, address) {
         ? SOLANA_ICON_URL
         : validImageUrl(attrs.image_url),
     safety_verified: mintTri !== null && freezeTri !== null,
+    is_regulated_issuer: isRegulated,
+    issuer_authorities: issuerAuthorities,
     gt_score: num(attrs.gt_score),
     gt_verified: Boolean(attrs.gt_verified),
     is_honeypot: hpTri,
@@ -1197,7 +1299,7 @@ function shapeTokenSafety(attrs, address) {
     developer_holding_percentage: num(attrs.developer_holding_percentage),
     top_10_holders_pct: num(attrs.holders?.distribution_percentage?.top_10),
     holders_count: num(attrs.holders?.count),
-    flags: safetyFlagsFor(attrs),
+    flags: safetyFlagsFor(attrs, isRegulated),
   };
 }
 
@@ -1208,9 +1310,12 @@ function shapeTokenSafety(attrs, address) {
  * cached for 60s like everything else.
  */
 async function getSafety(address) {
+  if (!cachedRwaMap || Date.now() - cachedRwaAt > 30 * 60_000) {
+    await getRwas().catch(() => null);
+  }
   const { rows } = await fetchBalances(address);
   const ranked = rows
-    .filter((token) => token.address)
+    .filter((token) => token.address && !isSpoofedCanonicalMint(token.symbol, token.address))
     .sort((a, b) => (num(b.value_usd) ?? 0) - (num(a.value_usd) ?? 0))
     .slice(0, SAFETY_CHECK_LIMIT);
 
@@ -1235,7 +1340,7 @@ async function getSafety(address) {
     flagged_count: flagged.length,
     flagged_addresses: flagged.map((token) => token.address),
     tokens,
-    note: 'Top holdings checked for mint/freeze authority, honeypot status and GT score (< 40 flagged). Safety is a description of on-chain properties, not an endorsement.',
+    note: 'Top holdings checked for unrenounced mint/freeze authority (excluding regulated stablecoins & verified RWAs where issuer authority is standard), honeypot status and GT score (< 40 flagged).',
   };
 }
 
@@ -1277,6 +1382,9 @@ async function getRwas() {
     }
   });
 
+  cachedRwaMap = byAddress;
+  cachedRwaAt = Date.now();
+
   return {
     issuer_count: Math.min(issuers.length, RWA_ISSUER_LIMIT),
     token_count: tokenCount,
@@ -1296,7 +1404,11 @@ async function getRwas() {
  */
 async function getTokensMulti(addresses) {
   const normalized = [...new Set(addresses.map(resolveMintAddress))];
-  const payload = await tokensMulti(normalized.join(','));
+  const includesSol = normalized.includes(WRAPPED_SOL_MINT) || addresses.includes(NATIVE_SOL_SYSTEM);
+  const [payload, solSpot] = await Promise.all([
+    tokensMulti(normalized.join(',')),
+    includesSol ? getLiveSolSpot() : Promise.resolve(null),
+  ]);
   const rows = Array.isArray(payload?.data) ? payload.data : [];
   const includedMap = indexIncluded(payload?.included);
   const tokens = rows.map((token) => {
@@ -1312,15 +1424,16 @@ async function getTokensMulti(addresses) {
         if (change24h !== null) break;
       }
     }
+    const isWsol = attrs.address === WRAPPED_SOL_MINT;
     return {
       address: attrs.address ?? null,
       symbol: attrs.symbol ? String(attrs.symbol).toUpperCase() : null,
       name: attrs.name ?? null,
-      image: validImageUrl(attrs.image_url),
-      coingecko_id: attrs.coingecko_coin_id ?? null,
+      image: isWsol ? (validImageUrl(attrs.image_url) || SOLANA_ICON_URL) : validImageUrl(attrs.image_url),
+      coingecko_id: attrs.coingecko_coin_id ?? (isWsol ? 'solana' : null),
       decimals: num(attrs.decimals),
-      price_usd: num(attrs.price_usd),
-      change_24h_pct: change24h,
+      price_usd: isWsol && solSpot?.price_usd != null ? solSpot.price_usd : num(attrs.price_usd),
+      change_24h_pct: isWsol && solSpot?.change_24h_pct != null ? solSpot.change_24h_pct : change24h,
       fdv_usd: num(attrs.fdv_usd),
       market_cap_usd: num(attrs.market_cap_usd),
       reserve_in_usd: num(attrs.total_reserve_in_usd),
@@ -1328,7 +1441,7 @@ async function getTokensMulti(addresses) {
     };
   });
 
-  // Fallback for quote-dominant blue-chips (e.g. SOL/USDC) whose top pool lists them as quote token
+  // Fallback for quote-dominant blue-chips (e.g. USDC/USDT) whose top pool lists them as quote token
   const missingIds = [
     ...new Set(tokens.filter((t) => t.change_24h_pct === null && t.coingecko_id).map((t) => t.coingecko_id)),
   ];
@@ -1336,11 +1449,12 @@ async function getTokensMulti(addresses) {
     try {
       const markets = await coinMarkets({ ids: missingIds.join(','), perPage: missingIds.length });
       if (Array.isArray(markets)) {
-        const byId = new Map(markets.map((m) => [m.id, num(m.price_change_percentage_24h_in_currency)]));
+        const byId = new Map(markets.map((m) => [m.id, m]));
         for (const t of tokens) {
-          if (t.change_24h_pct === null && t.coingecko_id && byId.has(t.coingecko_id)) {
-            t.change_24h_pct = byId.get(t.coingecko_id);
-          }
+          const m = t.coingecko_id ? byId.get(t.coingecko_id) : null;
+          if (!m) continue;
+          if (t.change_24h_pct === null) t.change_24h_pct = num(m.price_change_percentage_24h_in_currency);
+          if (t.price_usd === null) t.price_usd = num(m.current_price);
         }
       }
     } catch {
@@ -1400,26 +1514,48 @@ async function getTokenChart(address) {
 /* GET /api/nfts/:id                                                   */
 /* ------------------------------------------------------------------ */
 
+function reconcileNftFloorUsd(rawFloorUsd, rawFloorSol, solPriceUsd) {
+  const floorUsd = num(rawFloorUsd);
+  const floorSol = num(rawFloorSol);
+  if (floorSol !== null && floorSol > 0 && solPriceUsd && solPriceUsd > 0) {
+    const derivedUsd = round(floorSol * solPriceUsd, 2);
+    // CoinGecko's NFT endpoint can cache stale SOL/USD conversion rates for weeks;
+    // when USD floor drifts >8% from native SOL floor * live SOL spot, use live conversion.
+    if (floorUsd === null || Math.abs(floorUsd / derivedUsd - 1) > 0.08) {
+      return derivedUsd;
+    }
+  }
+  return floorUsd;
+}
+
 async function getNft(id) {
   // /nfts/:id is the slowest endpoint we call and can time out upstream, so a
   // stray failure must not blank the detail sheet. Race it against a timeout
   // and fall back to the market list (same payload shape) when it loses.
-  let nft = null;
-  try {
-    nft = await Promise.race([
+  const [nftResult, solSpot] = await Promise.all([
+    Promise.race([
       nftById(id),
       new Promise((_, reject) =>
         setTimeout(() => reject(new UpstreamError('NFT detail timeout', 504)), 18_000),
       ),
-    ]);
-  } catch {
-    nft = null;
-  }
+    ]).catch(() => null),
+    getLiveSolSpot(),
+  ]);
+  let nft = nftResult;
   if (!nft || typeof nft !== 'object') {
     const rows = await nftMarkets({ order: 'h24_volume_usd_desc', perPage: 250, page: 1 }).catch(() => null);
     nft = (Array.isArray(rows) ? rows.find((row) => row.id === id) : null) ?? null;
   }
   if (!nft || typeof nft !== 'object') throw new UpstreamError('NFT collection not found', 404);
+
+  const floorNative = num(nft.floor_price?.native_currency);
+  const floorUsd = reconcileNftFloorUsd(nft.floor_price?.usd, floorNative, solSpot?.price_usd);
+  const supply = num(nft.total_supply);
+  const rawMcap = num(nft.market_cap?.usd);
+  const derivedMcap =
+    floorUsd !== null && supply !== null && supply > 0 && rawMcap !== null && Math.abs(rawMcap / (floorUsd * supply) - 1) > 0.12
+      ? round(floorUsd * supply, 0)
+      : rawMcap;
 
   return {
     id: nft.id ?? id,
@@ -1429,11 +1565,13 @@ async function getNft(id) {
     // CoinGecko's NFT payload has no creator field today; stays null so the UI
     // can hide the row instead of rendering an empty label.
     creator: nft.creator ?? null,
-    floor_price_usd: num(nft.floor_price?.usd),
-    floor_price_native: num(nft.floor_price?.native_currency),
+    floor_price_usd: floorUsd,
+    floor_price_native: floorNative,
+    floor_change_24h_pct: num(nft.floor_price_in_usd_24h_percentage_change ?? nft.floor_price_24h_percentage_change?.usd),
     volume_24h_usd: num(nft.volume_24h?.usd),
-    market_cap_usd: num(nft.market_cap?.usd),
-    total_supply: num(nft.total_supply),
+    volume_change_24h_pct: num(nft.volume_in_usd_24h_percentage_change ?? nft.volume_24h_percentage_change?.usd),
+    market_cap_usd: derivedMcap,
+    total_supply: supply,
     owners: num(nft.number_of_unique_addresses),
   };
 }
@@ -1444,27 +1582,82 @@ async function getNft(id) {
 
 const GEM_WINDOW_HOURS = 48;
 const GEM_MIN_FDV_USD = 1_000_000;
+const GEM_FALLBACK_FDV_USD = 250_000;
 const GEM_MAX_RESULTS = 30;
-// Dua saringan kualitas tambahan. Tanpa ini daftar "gems" dipenuhi pool hasil
-// wash-trading: FDV ratusan juta dengan likuiditas 3 sen dan lonjakan harga
-// 500.000%. Aturan kontrak (FDV >= $1 juta) tetap berlaku; ini hanya menolak
-// pool yang tidak layak ditampilkan ke orang baru.
-const GEM_MIN_LIQUIDITY_USD = 10_000;
-const GEM_MIN_VOLUME_USD = 1_000;
+const GEM_MIN_LIQUIDITY_USD = 12_000;
+const GEM_MIN_VOLUME_USD = 5_000;
+const GEM_MAX_ABS_CHANGE_PCT = 2_500;
 
-/**
- * New pools come from GeckoTerminal. Very fresh pools (minutes old) have
- * `fdv_usd: null`, and a null cannot clear a >= $1M bar, so the megafilter —
- * with CoinGecko's own `fdv_usd_min` / `pool_created_hour_max` filters — is what
- * actually surfaces new tokens that are already trading at a meaningful
- * valuation. Both sources are merged so the endpoint still reports what
- * /new_pools alone can see.
- */
+// Established non-Solana L1s, major blue-chips & stablecoins frequently impersonated by fake <48h SPL mints.
+const IMPERSONATED_MAJOR_TOKENS = new Set([
+  'BTC', 'BITCOIN', 'WBTC', 'ETH', 'ETHEREUM', 'WETH', 'SOL', 'SOLANA', 'WSOL',
+  'USDC', 'USD COIN', 'USDT', 'TETHER', 'DAI', 'PYUSD', 'USDS', 'FDUSD', 'USD1', 'EURC',
+  'XMR', 'MONERO', 'XLM', 'STELLAR', 'HBAR', 'HEDERA', 'HYPE', 'HYPERLIQUID',
+  'XRP', 'RIPPLE', 'ADA', 'CARDANO', 'DOGE', 'DOGECOIN', 'BNB', 'BINANCE',
+  'TRX', 'TRON', 'LTC', 'LITECOIN', 'DOT', 'POLKADOT', 'AVAX', 'AVALANCHE',
+  'TON', 'TONCOIN', 'SHIB', 'LINK', 'CHAINLINK', 'UNI', 'UNISWAP', 'ATOM', 'COSMOS',
+  'NEAR', 'BCH', 'ETC', 'FIL', 'FILECOIN', 'ICP', 'APT', 'APTOS', 'ARB', 'ARBITRUM',
+  'OP', 'OPTIMISM', 'SUI', 'SEI', 'TIA', 'CELESTIA', 'INJ', 'INJECTIVE', 'PEPE',
+  'AAVE', 'MKR', 'KAS', 'KASPA', 'TAO', 'BITTENSOR', 'ONDO', 'ENA', 'ETHENA',
+]);
+
+function isImpersonatorOrLegacyPool(pool, establishedCoinIds) {
+  // An already-listed CoinGecko coin opening a secondary DEX pool is NOT a new <48h token launch.
+  if (pool.coingecko_coin_id && establishedCoinIds.has(pool.coingecko_coin_id)) return true;
+  const sym = String(pool.base_symbol ?? '').trim().toUpperCase().replace(/^\$/, '');
+  const nm = String(pool.base_name ?? '').trim().toUpperCase();
+  if (!pool.coingecko_coin_id && (IMPERSONATED_MAJOR_TOKENS.has(sym) || IMPERSONATED_MAJOR_TOKENS.has(nm))) {
+    return true;
+  }
+  return false;
+}
+
+function passesOrganicGemChecks(pool, establishedCoinIds, { minFdv = GEM_MIN_FDV_USD, minTxns = 60 } = {}) {
+  if (!Number.isFinite(pool.fdv_usd) || pool.fdv_usd < minFdv) return false;
+  if (pool.age_hours === null || !Number.isFinite(pool.age_hours) || pool.age_hours > GEM_WINDOW_HOURS) return false;
+  if ((pool.volume_24h_usd ?? 0) < GEM_MIN_VOLUME_USD) return false;
+  if ((pool.reserve_in_usd ?? 0) < GEM_MIN_LIQUIDITY_USD) return false;
+  if (isImpersonatorOrLegacyPool(pool, establishedCoinIds)) return false;
+
+  // Reject pool-initialization math glitches (+13,858,731% from 1e-12 seed price).
+  if (pool.change_24h_pct !== null && Math.abs(pool.change_24h_pct) > GEM_MAX_ABS_CHANGE_PCT) return false;
+
+  // Reject single-sided CLMM fake reserves (scammers park 90-100% of supply in one CLMM tick to spoof $80M-$1.8B liquidity)
+  // as well as ultra-thin fake FDVs (<0.35% of FDV backed by pool reserve).
+  const liqToFdv = pool.reserve_in_usd / pool.fdv_usd;
+  if (liqToFdv > 0.68 || liqToFdv < 0.0035) return false;
+  if (!pool.coingecko_coin_id && pool.reserve_in_usd > 15_000_000) return false;
+
+  // Require organic two-way retail trading (blocks 0-sell honeypots & 30-trade $4M wash-trading bots).
+  const buys = pool.buys_24h ?? 0;
+  const sells = pool.sells_24h ?? 0;
+  const totalTxns = buys + sells;
+  if (totalTxns < minTxns || buys < Math.max(12, Math.floor(minTxns * 0.25)) || sells < Math.max(8, Math.floor(minTxns * 0.15))) {
+    return false;
+  }
+  const avgTradeUsd = pool.volume_24h_usd / Math.max(1, totalTxns);
+  if (avgTradeUsd > 15_000) return false;
+
+  return true;
+}
+
 async function getGems() {
-  const [newPoolPages, megaPoolPages] = await Promise.all([
+  const [newPoolPages, txSortedPages, volSortedPages, platformData] = await Promise.all([
     Promise.all([1, 2].map((page) => newPools(page).catch(() => null))),
     Promise.all(
-      [1, 2, 3].map((page) =>
+      [1, 2].map((page) =>
+        megaFilter({
+          page,
+          sort: 'h24_tx_count_desc',
+          fdvUsdMin: GEM_FALLBACK_FDV_USD,
+          maxPoolAgeHours: GEM_WINDOW_HOURS,
+          minReserveUsd: GEM_MIN_LIQUIDITY_USD,
+          minVolumeUsd: GEM_MIN_VOLUME_USD,
+        }).catch(() => null),
+      ),
+    ),
+    Promise.all(
+      [1, 2].map((page) =>
         megaFilter({
           page,
           sort: 'h24_volume_usd_desc',
@@ -1475,43 +1668,44 @@ async function getGems() {
         }).catch(() => null),
       ),
     ),
+    getSolanaPlatformData(),
   ]);
 
+  const establishedCoinIds = platformData?.map ? new Set(platformData.map.keys()) : new Set();
   const pools = new Map();
   const included = new Map();
-  for (const page of [...newPoolPages, ...megaPoolPages]) {
+  for (const page of [...newPoolPages, ...txSortedPages, ...volSortedPages]) {
     if (!page || !Array.isArray(page.data)) continue;
     for (const pool of page.data) pools.set(pool.id, pool);
     for (const [id, item] of indexIncluded(page.included)) included.set(id, item);
   }
 
+  const allSummaries = [...pools.values()].map((pool) => poolSummary(pool, included));
+  let filtered = allSummaries.filter((p) =>
+    passesOrganicGemChecks(p, establishedCoinIds, { minFdv: GEM_MIN_FDV_USD, minTxns: 80 }),
+  );
+  if (filtered.length < 6) {
+    const strictAddrs = new Set(filtered.map((p) => p.pool_address));
+    const relaxed = allSummaries.filter(
+      (p) =>
+        !strictAddrs.has(p.pool_address) &&
+        passesOrganicGemChecks(p, establishedCoinIds, { minFdv: GEM_FALLBACK_FDV_USD, minTxns: 35 }),
+    );
+    filtered = [...filtered, ...relaxed];
+  }
+
   const gems = dedupeBy(
-    [...pools.values()]
-      .map((pool) => poolSummary(pool, included))
-      .filter((pool) => {
-        if (!Number.isFinite(pool.fdv_usd) || pool.fdv_usd < GEM_MIN_FDV_USD) return false;
-        // Pools without a creation time stay in the list (new_pools is already a
-        // fresh-pool feed) but they must carry age_hours: null, never undefined.
-        if (pool.age_hours !== null && pool.age_hours > GEM_WINDOW_HOURS) return false;
-        if ((pool.volume_24h_usd ?? 0) < GEM_MIN_VOLUME_USD) return false;
-        return (pool.reserve_in_usd ?? 0) >= GEM_MIN_LIQUIDITY_USD;
-      }),
-    // One row per ticker: copycat mints reuse symbols, and two "GOTF" rows with
-    // different FDVs read as a bug on a consumer screen.
+    filtered,
     (pool) => String(pool.base_symbol ?? pool.base_token_address ?? pool.pool_address ?? '').toUpperCase(),
     (pool) => pool.volume_24h_usd,
   )
     .map((pool) => {
-      // Very new pump-style pools often report a tiny USD reserve next to a huge
-      // FDV and volume. Flag the mismatch instead of hiding or "fixing" it.
       const liquidityToVolume =
         pool.reserve_in_usd !== null && (pool.volume_24h_usd ?? 0) > 0
           ? round((pool.reserve_in_usd / pool.volume_24h_usd) * 100, 3)
           : null;
       return {
         ...pool,
-        // Every card field exists with a real value or an explicit null: a
-        // missing key is what makes the frontend paint "undefined".
         name: pool.name && pool.name.trim() ? pool.name : displayName(pool),
         base_symbol: pool.base_symbol || null,
         base_name: pool.base_name || null,
@@ -1534,7 +1728,7 @@ async function getGems() {
     pools_scanned: pools.size,
     count: gems.length,
     gems,
-    note: 'New Solana pools from the last 48h whose fully diluted valuation clears $1M and that already have real 24h volume + liquidity. FDV is used because market cap is often null for unverified tokens.',
+    note: 'Organic new Solana pools from the last 48h filtered against L1 ticker impersonators, single-sided CLMM fake reserves, and low-trade wash-trading bots.',
   };
 }
 
@@ -1543,41 +1737,62 @@ async function getGems() {
 /* ------------------------------------------------------------------ */
 
 const NFT_LIMIT = 30;
-// Koleksi dengan volume Rp0-an hanya menghasilkan persentase liar (+3000%) di
-// puncak daftar "volume naik". Saring nominal minimum supaya angkanya berarti.
-const NFT_MIN_VOLUME_USD = 1_000;
+const NFT_MIN_VOLUME_USD = 1_500;
 
 async function getNfts() {
-  const rows = await nftMarkets({ order: 'h24_volume_usd_desc', perPage: 50, page: 1 });
+  const [rows, solSpot] = await Promise.all([
+    nftMarkets({ order: 'h24_volume_usd_desc', perPage: 50, page: 1 }),
+    getLiveSolSpot(),
+  ]);
   if (!Array.isArray(rows)) throw new UpstreamError('Unexpected /nfts/markets payload');
 
-  const collections = rows
-    .map((nft) => ({
+  const solPrice = solSpot?.price_usd ?? null;
+  const shaped = rows.map((nft) => {
+    const floorSol = num(nft.floor_price?.native_currency);
+    const floorUsd = reconcileNftFloorUsd(nft.floor_price?.usd, floorSol, solPrice);
+    const supply = num(nft.total_supply);
+    const rawMcap = num(nft.market_cap?.usd);
+    const derivedMcap =
+      floorUsd !== null && supply !== null && supply > 0 && rawMcap !== null && Math.abs(rawMcap / (floorUsd * supply) - 1) > 0.12
+        ? round(floorUsd * supply, 0)
+        : rawMcap;
+    return {
       id: nft.id,
       name: nft.name,
       symbol: nft.symbol ?? null,
       image: validImageUrl(nft.image?.small_2x, nft.image?.large, nft.image?.small),
-      floor_price_usd: num(nft.floor_price?.usd),
-      floor_price_sol: num(nft.floor_price?.native_currency),
-      market_cap_usd: num(nft.market_cap?.usd),
+      floor_price_usd: floorUsd,
+      floor_price_sol: floorSol,
+      market_cap_usd: derivedMcap,
       volume_24h_usd: num(nft.volume_24h?.usd),
       volume_change_24h_pct: num(nft.volume_in_usd_24h_percentage_change ?? nft.volume_24h_percentage_change?.usd),
       floor_change_24h_pct: num(nft.floor_price_in_usd_24h_percentage_change ?? nft.floor_price_24h_percentage_change?.usd),
       sales_24h: num(nft.one_day_sales),
       sales_change_24h_pct: num(nft.one_day_sales_24h_percentage_change),
       unique_holders: num(nft.number_of_unique_addresses),
-      total_supply: num(nft.total_supply),
+      total_supply: supply,
       url: `https://www.coingecko.com/en/nft/${nft.id}`,
-    }))
-    .filter((nft) => (nft.volume_24h_usd ?? 0) >= NFT_MIN_VOLUME_USD)
-    .slice(0, NFT_LIMIT)
-    // "Volume is climbing" is the product question, so surface that first.
-    .sort((a, b) => (b.volume_change_24h_pct ?? -Infinity) - (a.volume_change_24h_pct ?? -Infinity));
+    };
+  });
+
+  // Require real trading activity (>= $1.5K 24h volume and >= 3 sales when reported) and rank by 24h USD volume
+  // so 1-sale +2,480% low-base volume spikes do not masquerade as top market movers.
+  let filtered = shaped.filter(
+    (nft) => (nft.volume_24h_usd ?? 0) >= NFT_MIN_VOLUME_USD && (nft.sales_24h === null || nft.sales_24h >= 3),
+  );
+  if (filtered.length < 4) {
+    filtered = shaped.filter((nft) => (nft.volume_24h_usd ?? 0) >= 500);
+  }
+
+  const collections = filtered
+    .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+    .slice(0, NFT_LIMIT);
 
   return {
     count: collections.length,
+    sol_price_usd: solPrice,
     collections,
-    note: 'Only Solana NFT collections curated/listed by CoinGecko appear here; this is not the full Solana NFT market.',
+    note: 'Curated CoinGecko Solana NFT collections ranked by 24h USD volume, with USD floors reconciled against live SOL spot.',
   };
 }
 
@@ -1654,9 +1869,10 @@ function ohlcChange(candles) {
 }
 
 async function getTrends() {
-  const [trending, solCandles] = await Promise.all([
+  const [trending, solCandles, solSpot] = await Promise.all([
     trendingPools(1),
     coinOhlc('solana', 1).catch(() => null),
+    getLiveSolSpot(),
   ]);
 
   if (!Array.isArray(trending?.data)) throw new UpstreamError('Unexpected /trending_pools payload');
@@ -1677,7 +1893,7 @@ async function getTrends() {
 
   const signals = dedupeBy(
     pools
-      .filter((pool) => pool.coingecko_coin_id && candlesById.get(pool.coingecko_coin_id))
+      .filter((pool) => pool.coingecko_coin_id && candlesById.get(pool.coingecko_coin_id) && (pool.reserve_in_usd ?? 0) >= 5_000)
       .map((pool) => {
         const candles = candlesById.get(pool.coingecko_coin_id);
         const change = ohlcChange(candles);
@@ -1691,6 +1907,8 @@ async function getTrends() {
           age_hours: pool.age_hours,
           image: pool.image,
           price_usd: pool.price_usd,
+          fdv_usd: pool.fdv_usd,
+          reserve_in_usd: pool.reserve_in_usd,
           pool_address: pool.pool_address,
           candles: Array.isArray(candles) ? candles.length : 0,
           // Deret OHLC mentah (30 menit, 24 jam terakhir) supaya web/ bisa
@@ -1706,13 +1924,17 @@ async function getTrends() {
           }),
         };
       }),
-    (signal) => signal.coingecko_coin_id,
+    (signal) => String(signal.symbol ?? signal.coingecko_coin_id ?? signal.base_token_address ?? '').toUpperCase(),
     (signal) => signal.signal.basis.volume_24h_usd,
   )
     // Strongest observed momentum first — that is the whole page's job.
     .sort((a, b) => b.signal.score - a.signal.score);
 
-  const ranked = dedupeBy(pools, (pool) => pool.base_token_address, (pool) => pool.volume_24h_usd)
+  const ranked = dedupeBy(
+    pools.filter((pool) => (pool.reserve_in_usd ?? 0) >= 5_000),
+    (pool) => String(pool.base_symbol ?? pool.base_token_address ?? pool.pool_address ?? '').toUpperCase(),
+    (pool) => pool.volume_24h_usd,
+  )
     .slice(0, 20)
     .map((pool) => ({
       ...pool,
@@ -1728,12 +1950,13 @@ async function getTrends() {
     }));
 
   const solChange = ohlcChange(solCandles);
+  const candlePrice = Array.isArray(solCandles) && solCandles.length ? num(solCandles[solCandles.length - 1][4]) : null;
 
   return {
     market: {
       symbol: 'SOL',
-      price_usd: Array.isArray(solCandles) && solCandles.length ? num(solCandles[solCandles.length - 1][4]) : null,
-      change_24h_pct: solChange,
+      price_usd: solSpot?.price_usd ?? candlePrice,
+      change_24h_pct: solSpot?.change_24h_pct ?? solChange,
       candles: Array.isArray(solCandles) ? solCandles.length : 0,
       // OHLC SOL 24 jam terakhir: bahan grafik di beranda, bukan ramalan.
       ohlc: Array.isArray(solCandles) ? solCandles : [],
