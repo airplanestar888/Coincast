@@ -37,8 +37,7 @@ radar keamanan token Solana berbasis CoinGecko API:
 3. **Perlindungan penyalahgunaan API (Rate Limiting & Auth Lock).**
    - Body JSON dibatasi `8kb`, seluruh parameter divalidasi ketat.
    - *Per-IP rate limiter* bertingkat melindungi `/api/*` (`180/menit`), batch `/multi`
-     (`45/menit`), Jupiter quote/tx (`30/menit`), broadcast transaksi (`12/menit`), dan
-     endpoint Telegram (`5/menit` + wajib `TELEGRAM_ALERT_SECRET` atau `TELEGRAM_ALLOWED_CHAT_IDS`).
+     (`45/menit`), Jupiter quote/tx (`30/menit`), dan broadcast transaksi (`12/menit`).
 4. **Desain UI Responsive Liquid Glass.**
    - Bento grid 12 kolom responsif (`max-width: 1040px` di desktop, 1 kolom di mobile) dengan
      *shared offscreen WebGL2 Liquid Glass engine* (otomatis *fallback* ke CSS *frosted glass*),

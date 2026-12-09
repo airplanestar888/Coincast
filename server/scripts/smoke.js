@@ -327,7 +327,7 @@ async function hit(label, path, check, expectedStatus = 200) {
   })());
 
   // P1 Rate-limit & abuse-protection checks
-  results.push(await hitRaw('P1 API rate-limit headers present', '/api/alerts/status', (res) => {
+  results.push(await hitRaw('P1 API rate-limit headers present', '/api', (res) => {
     const limit = Number(res.headers.get('ratelimit-limit'));
     const rem = Number(res.headers.get('ratelimit-remaining'));
     if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(rem)) {
@@ -366,13 +366,13 @@ async function hit(label, path, check, expectedStatus = 200) {
         body: JSON.stringify({ chatId: '@testchannel', text: 'smoke test' }),
         signal: AbortSignal.timeout(10_000),
       });
+      const body = await res.json().catch(() => null);
       const ms = Date.now() - startedAt;
-      const limit = res.headers.get('ratelimit-limit');
-      const ok = [400, 401, 403].includes(res.status) && limit === '5';
-      console.log(`\n${ok ? 'PASS' : 'FAIL'} P1 telegram endpoint locked & 5/min rate limit — POST /api/alerts/telegram → ${res.status} in ${ms}ms (limit: ${limit})`);
+      const ok = res.status === 404 && body?.error?.code === 'NOT_FOUND';
+      console.log(`\n${ok ? 'PASS' : 'FAIL'} unused telegram bot endpoint removed (404) — POST /api/alerts/telegram → ${res.status} in ${ms}ms`);
       return ok;
     } catch (err) {
-      console.log(`\nFAIL P1 telegram endpoint lock — ${err.message}`);
+      console.log(`\nFAIL unused telegram bot endpoint check — ${err.message}`);
       return false;
     }
   })());

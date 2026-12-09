@@ -143,9 +143,8 @@ npm run smoke        # hits every endpoint & safety/rate-limit check live (28 ch
 ```
 
 Environment: `COINGECKO_API_KEY` (required), `PORT` (default 8140),
-`CACHE_TTL_MS` (default 60000), `HOST` (default 0.0.0.0), optional
-`JUPITER_FEE_BPS` / `JUPITER_FEE_ACCOUNT`, `SOLANA_RPC_URL`, and optional
-`TELEGRAM_BOT_TOKEN` (protected by `TELEGRAM_ALERT_SECRET` / `TELEGRAM_ALLOWED_CHAT_IDS`).
+`CACHE_TTL_MS` (default 60000), `HOST` (default 0.0.0.0), and optional
+`JUPITER_FEE_BPS` / `JUPITER_FEE_ACCOUNT` / `SOLANA_RPC_URL`.
 The `.env` file lives at the repo root; `server/.env` can override it locally.
 
 ## Project structure

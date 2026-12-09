@@ -72,7 +72,7 @@ the browser.
 | `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` | Observed momentum & volume-turnover signals (never price predictions). |
 | `GET /api/health` | `/ping` | Upstream latency, API key presence & cache metrics. |
 
-### Solana Actions (Blinks), Jupiter Swap, Share & Alert routes
+### Solana Actions (Blinks), Jupiter Swap & Share routes
 
 | Endpoint | Purpose | Protection & behavior |
 |---|---|---|
@@ -83,8 +83,6 @@ the browser.
 | `POST /api/swap/tx` | Builds unsigned base64 `VersionedTransaction` for connected wallet | Rate-limited (`30/min` per IP); never handles private keys. |
 | `POST /api/swap/send` | Broadcasts user-signed base64 transaction to Solana RPC | Rate-limited (`12/min` per IP); strict 4 KB base64 size check. |
 | `GET /blink/:address`, `GET /share/*` | Dynamic OpenGraph/Twitter share HTML & SSRF-safe cached coin icon proxy | Same-origin `/share/icon/*` raster validation (`<=4 MB`, image MIME only). |
-| `GET /api/alerts/status` | Reports whether optional server Telegram bot / referral fee is enabled | Read-only status metadata. |
-| `POST /api/alerts/telegram` | Optional server Telegram alert dispatch | Rate-limited (`5/min` per IP) + requires `TELEGRAM_ALERT_SECRET` or `TELEGRAM_ALLOWED_CHAT_IDS`. |
 
 ## Security, rate limiting & proxy rules
 
@@ -95,11 +93,7 @@ the browser.
   whitelisted before any upstream request.
 - **Tiered per-IP rate limiting** — memory-bounded fixed-window limiters emit standard
   `RateLimit-*` and `Retry-After` headers (`180/min` baseline `/api`, `45/min` batch
-  `/multi`, `30/min` swap quote/build, `12/min` signed tx broadcast, `5/min` Telegram).
-- **Telegram abuse lock** — even if `TELEGRAM_BOT_TOKEN` is configured, `POST /api/alerts/telegram`
-  refuses anonymous public dispatch (`403 ALERT_AUTH_REQUIRED`) unless authenticated via
-  timing-safe `TELEGRAM_ALERT_SECRET` (`X-Alert-Token` / `Bearer`) or restricted to
-  `TELEGRAM_ALLOWED_CHAT_IDS`.
+  `/multi`, `30/min` swap quote/build, `12/min` signed tx broadcast).
 - **Caching & stale-if-error** — `60s` TTL cache (`1h` for `/api/rwas`) with `X-Cache: HIT|MISS|STALE`.
   If upstream fails within 10 minutes of a good fetch, the cached payload is served with
   `meta.stale: true`.

@@ -22,7 +22,6 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const crypto = require('node:crypto');
 const express = require('express');
 
 // Root .env first (shared with the repo), then server/.env for local overrides.
@@ -234,19 +233,6 @@ const swapBroadcastLimiter = createRateLimiter({
   max: 12,
   message: 'Transaction broadcast rate limit exceeded (12 requests/min).',
 });
-const telegramAlertLimiter = createRateLimiter({
-  windowMs: 60_000,
-  max: 5,
-  message: 'Telegram alert rate limit exceeded (5 requests/min).',
-});
-
-function timingSafeMatch(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
 // Read-only public data: letting another origin (a preview deploy) fetch it is
 // harmless and keeps the frontend deployable separately from this proxy.
@@ -325,9 +311,9 @@ app.get('/api', (req, res) => {
       '/api/token/:address/chart': 'Per-token OHLCV candles (4h bars, ~7 days) from the most liquid pool',
       '/api/swap/quote?outputMint=<mint>&amountSol=<sol>': 'Live Jupiter SOL->token quote + route & impact',
       'POST /api/swap/tx': 'Build unsigned Jupiter VersionedTransaction for wallet signing',
+      'POST /api/swap/send': 'Broadcast user-signed base64 transaction to Solana RPC',
       '/actions.json': 'Solana Actions / Blinks routing manifest',
       'GET|POST /api/actions/token/:address': 'Solana Blink pre-buy safety check + Jupiter swap action',
-      '/api/alerts/status': 'Server alert capabilities & platform fee configuration',
       '/api/health': 'Key + upstream status',
     },
     cache_ttl_seconds: Math.round(cacheLib.DEFAULT_TTL_MS / 1000),
@@ -568,82 +554,6 @@ app.post('/api/actions/token/:address', swapBuildLimiter, async (req, res) => {
     res.status(err.status >= 400 && err.status < 600 ? err.status : 502).json({
       message: err.message || 'Unable to build swap transaction right now.',
     });
-  }
-});
-
-/* -------------------------- Alerts Status / Bot ------------------------- */
-
-app.get('/api/alerts/status', (req, res) => {
-  const { feeBps } = actions.getPlatformFeeConfig();
-  res.json({
-    telegram_bot_configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-    platform_fee_bps: feeBps,
-  });
-});
-
-app.post('/api/alerts/telegram', telegramAlertLimiter, async (req, res, next) => {
-  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  if (!botToken) {
-    return res.status(400).json({
-      error: {
-        code: 'BOT_NOT_CONFIGURED',
-        message: 'TELEGRAM_BOT_TOKEN is not set on this server — use 1-click Telegram share.',
-      },
-    });
-  }
-
-  const expectedSecret = String(process.env.TELEGRAM_ALERT_SECRET || '').trim();
-  const allowedChats = new Set(
-    String(process.env.TELEGRAM_ALLOWED_CHAT_IDS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
-  if (!expectedSecret && !allowedChats.size) {
-    return res.status(403).json({
-      error: {
-        code: 'ALERT_AUTH_REQUIRED',
-        message: 'Configure TELEGRAM_ALERT_SECRET or TELEGRAM_ALLOWED_CHAT_IDS on the server to prevent unauthorized bot dispatch.',
-      },
-    });
-  }
-
-  const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-  const suppliedSecret = String(req.headers['x-alert-token'] || authHeader || '').trim();
-  if (expectedSecret && !timingSafeMatch(suppliedSecret, expectedSecret)) {
-    return res.status(401).json({
-      error: { code: 'UNAUTHORIZED', message: 'Valid X-Alert-Token or Bearer secret is required.' },
-    });
-  }
-
-  const chatId = String(req.body?.chatId ?? '').trim();
-  const text = String(req.body?.text ?? '').trim().slice(0, 1000);
-  if (!/^@?-?[A-Za-z0-9_]{3,64}$/.test(chatId) || !text) {
-    return res.status(400).json({
-      error: { code: 'INVALID_ALERT_PAYLOAD', message: 'Provide valid chatId and alert text (max 1000 chars).' },
-    });
-  }
-  if (allowedChats.size && !allowedChats.has(chatId)) {
-    return res.status(403).json({
-      error: { code: 'CHAT_NOT_ALLOWED', message: 'Target chatId is not in TELEGRAM_ALLOWED_CHAT_IDS.' },
-    });
-  }
-  try {
-    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: false }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const tgBody = await tgRes.json().catch(() => null);
-    if (!tgRes.ok || !tgBody?.ok) {
-      return res.status(400).json({
-        error: { code: 'TELEGRAM_REJECTED', message: tgBody?.description || 'Telegram API rejected the message.' },
-      });
-    }
-    res.json({ ok: true });
-  } catch (err) {
-    next(err);
   }
 });
 
