@@ -48,39 +48,62 @@ function escapeHtml(str) {
   ));
 }
 
+function parseKnownUsd(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseTriBool(raw) {
+  if (raw === true || raw === 1) return true;
+  if (raw === false || raw === 0) return false;
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    if (s === 'yes' || s === 'true' || s === 'on' || s === '1') return true;
+    if (s === 'no' || s === 'false' || s === 'off' || s === '0') return false;
+  }
+  return null;
+}
+
 function summarizeTokenSafety(token) {
   const s = token?.safety || null;
-  const liq = Number(token?.reserve_in_usd);
+  const liq = parseKnownUsd(token?.reserve_in_usd);
+  const hp = parseTriBool(s?.is_honeypot);
+  const mint = parseTriBool(s?.mint_authority);
+  const freeze = parseTriBool(s?.freeze_authority);
+  const top10 = parseKnownUsd(s?.top_10_holders_pct);
+  const gtScore = parseKnownUsd(s?.gt_score);
+
   const issues = [];
   let danger = false;
   let caution = false;
 
-  if (s?.is_honeypot) {
+  if (hp === true) {
     danger = true;
     issues.push('Honeypot risk detected (selling may be blocked)');
   }
-  if (Number.isFinite(liq) && liq < 5_000) {
+  if (liq !== null && liq < 5_000) {
     danger = true;
     issues.push(`Very low pool liquidity (${fmtCompactUsd(liq)})`);
-  } else if (Number.isFinite(liq) && liq < 25_000) {
+  } else if (liq !== null && liq < 25_000) {
     caution = true;
     issues.push(`Thin liquidity (${fmtCompactUsd(liq)})`);
   }
-  if (s?.freeze_authority) {
+  if (freeze === true) {
     danger = true;
     issues.push('Freeze authority is still enabled');
   }
-  if (s?.mint_authority) {
+  if (mint === true) {
     caution = true;
     issues.push('Mint authority is still enabled');
   }
-  if (Number.isFinite(s?.top_10_holders_pct) && s.top_10_holders_pct > 50) {
+  if (top10 !== null && top10 > 50) {
     caution = true;
-    issues.push(`Top 10 wallets hold ${s.top_10_holders_pct.toFixed(1)}%`);
+    issues.push(`Top 10 wallets hold ${top10.toFixed(1)}%`);
   }
-  if (Number.isFinite(s?.gt_score) && s.gt_score < 40) {
+  if (gtScore !== null && gtScore < 40) {
     caution = true;
-    issues.push(`Low trust score (${Math.round(s.gt_score)}/100)`);
+    issues.push(`Low trust score (${Math.round(gtScore)}/100)`);
   }
 
   if (danger) {
@@ -88,7 +111,7 @@ function summarizeTokenSafety(token) {
       level: 'danger',
       badge: 'Storm Warning (High Risk)',
       summary: issues.join(' · ') || 'High on-chain risk flags detected.',
-      blocked: Boolean(s?.is_honeypot),
+      blocked: hp === true,
     };
   }
   if (caution) {
@@ -99,6 +122,24 @@ function summarizeTokenSafety(token) {
       blocked: false,
     };
   }
+
+  // Never proclaim Clear Forecast when authority audit or pool liquidity is missing/unknown
+  const missing = [];
+  if (!s || mint === null || freeze === null) {
+    missing.push('On-chain mint/freeze authority audit unavailable');
+  }
+  if (liq === null) {
+    missing.push('DEX pool liquidity unavailable');
+  }
+  if (missing.length) {
+    return {
+      level: 'unknown',
+      badge: 'Insufficient Data',
+      summary: `${missing.join(' · ')} — verify contract on Solscan before trading.`,
+      blocked: false,
+    };
+  }
+
   return {
     level: 'safe',
     badge: 'Clear Forecast',

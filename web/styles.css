@@ -2084,6 +2084,11 @@ canvas#ohlc-canvas { width: 100%; height: 200px; display: block; }
   border-color: rgba(251, 191, 36, 0.20);
   color: #fef3c7;
 }
+.verdict.v-unknown {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(251, 191, 36, 0.24);
+  color: #f4f4f5;
+}
 .verdict.v-storm {
   background: rgba(244, 63, 94, 0.12);
   border-color: rgba(251, 113, 133, 0.22);

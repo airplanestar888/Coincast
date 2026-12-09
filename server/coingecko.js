@@ -1125,13 +1125,19 @@ async function getPnl(address) {
 
 const SAFETY_CHECK_LIMIT = 8;
 
-function isFlagYes(value) {
-  if (value === true) return true;
+function parseTriFlag(value) {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
-    return normalized === 'yes' || normalized === 'true' || normalized === 'on';
+    if (normalized === 'yes' || normalized === 'true' || normalized === 'on' || normalized === '1') return true;
+    if (normalized === 'no' || normalized === 'false' || normalized === 'off' || normalized === '0') return false;
   }
-  return false;
+  return null;
+}
+
+function isFlagYes(value) {
+  return parseTriFlag(value) === true;
 }
 
 function safetyFlagsFor(attrs) {
@@ -1142,7 +1148,7 @@ function safetyFlagsFor(attrs) {
   return flags;
 }
 
-/** Normalizes CoinGecko on-chain token info safety attributes into one shape. */
+/** Normalizes CoinGecko on-chain token info safety attributes into one tri-state shape (true | false | null). */
 function shapeTokenSafety(attrs, address) {
   if (!attrs) {
     return {
@@ -1150,18 +1156,22 @@ function shapeTokenSafety(attrs, address) {
       symbol: null,
       name: null,
       image: null,
+      safety_verified: false,
       gt_score: null,
       gt_verified: false,
-      is_honeypot: false,
+      is_honeypot: null,
       honeypot_status: null,
-      mint_authority: false,
-      freeze_authority: false,
+      mint_authority: null,
+      freeze_authority: null,
       developer_holding_percentage: null,
       top_10_holders_pct: null,
       holders_count: null,
       flags: [],
     };
   }
+  const mintTri = parseTriFlag(attrs.mint_authority);
+  const freezeTri = parseTriFlag(attrs.freeze_authority);
+  const hpTri = parseTriFlag(attrs.is_honeypot);
   return {
     address,
     symbol: attrs.symbol ?? null,
@@ -1170,12 +1180,20 @@ function shapeTokenSafety(attrs, address) {
       address === NATIVE_SOL_SYSTEM || address === WRAPPED_SOL_MINT
         ? SOLANA_ICON_URL
         : validImageUrl(attrs.image_url),
+    safety_verified: mintTri !== null && freezeTri !== null,
     gt_score: num(attrs.gt_score),
     gt_verified: Boolean(attrs.gt_verified),
-    is_honeypot: isFlagYes(attrs.is_honeypot),
-    honeypot_status: typeof attrs.is_honeypot === 'string' ? attrs.is_honeypot : (attrs.is_honeypot ? 'yes' : null),
-    mint_authority: isFlagYes(attrs.mint_authority),
-    freeze_authority: isFlagYes(attrs.freeze_authority),
+    is_honeypot: hpTri,
+    honeypot_status:
+      typeof attrs.is_honeypot === 'string'
+        ? attrs.is_honeypot
+        : hpTri === true
+          ? 'yes'
+          : hpTri === false
+            ? 'no'
+            : null,
+    mint_authority: mintTri,
+    freeze_authority: freezeTri,
     developer_holding_percentage: num(attrs.developer_holding_percentage),
     top_10_holders_pct: num(attrs.holders?.distribution_percentage?.top_10),
     holders_count: num(attrs.holders?.count),

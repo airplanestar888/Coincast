@@ -22,6 +22,7 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const express = require('express');
 
 // Root .env first (shared with the repo), then server/.env for local overrides.
@@ -163,14 +164,96 @@ function cached(key, ttlMs, load) {
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: MAX_BODY }));
+
+/**
+ * Memory-bounded per-IP fixed-window rate limiter (zero external dependencies).
+ * Emits standard RateLimit-* and Retry-After headers and returns HTTP 429 on excess.
+ */
+function createRateLimiter({ windowMs = 60_000, max = 120, maxEntries = 8_192, message = 'Too many requests — please slow down.' } = {}) {
+  const buckets = new Map();
+  let lastSweep = Date.now();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    if (now - lastSweep > windowMs || buckets.size > maxEntries) {
+      for (const [k, b] of buckets) {
+        if (now >= b.resetAt) buckets.delete(k);
+      }
+      while (buckets.size > maxEntries) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        buckets.delete(oldestKey);
+      }
+      lastSweep = now;
+    }
+
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    let entry = buckets.get(ip);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(ip, entry);
+    }
+    entry.count += 1;
+
+    const remaining = Math.max(0, max - entry.count);
+    const resetSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+    res.set('RateLimit-Limit', String(max));
+    res.set('RateLimit-Remaining', String(remaining));
+    res.set('RateLimit-Reset', String(resetSec));
+
+    if (entry.count > max) {
+      res.set('Retry-After', String(resetSec));
+      return res.status(429).json({
+        message,
+        error: { code: 'RATE_LIMITED', message, retry_after_seconds: resetSec },
+      });
+    }
+    return next();
+  };
+}
+
+const apiBaselineLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 180,
+  message: 'API rate limit exceeded (180 requests/min). Please wait a moment.',
+});
+const multiLookupLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 45,
+  message: 'Batch token lookup limit exceeded (45 requests/min).',
+});
+const swapBuildLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 30,
+  message: 'Swap quote/build rate limit exceeded (30 requests/min).',
+});
+const swapBroadcastLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 12,
+  message: 'Transaction broadcast rate limit exceeded (12 requests/min).',
+});
+const telegramAlertLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 5,
+  message: 'Telegram alert rate limit exceeded (5 requests/min).',
+});
+
+function timingSafeMatch(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 // Read-only public data: letting another origin (a preview deploy) fetch it is
 // harmless and keeps the frontend deployable separately from this proxy.
 app.use('/api', (req, res, next) => {
   res.set(actions.ACTIONS_CORS_HEADERS);
   if (req.method === 'OPTIONS') return res.sendStatus(204);
-  next();
+  return apiBaselineLimiter(req, res, next);
 });
 
 function requestOrigin(req) {
@@ -295,7 +378,7 @@ app.get('/api/coin/:id/chart', (req, res, next) => {
   return cached(`coin-chart:${id}`, cacheLib.DEFAULT_TTL_MS, () => cg.getCoinChart(id, 7))(req, res, next);
 });
 
-app.get('/api/coins/multi', (req, res, next) => {
+app.get('/api/coins/multi', multiLookupLimiter, (req, res, next) => {
   const raw = String(req.query.ids ?? '').trim().toLowerCase();
   const ids = raw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30);
   if (!ids.length || ids.some((id) => !COIN_ID.test(id))) {
@@ -350,7 +433,7 @@ app.get('/api/safety', (req, res, next) => {
 // RWA index is heavy (tens of issuer calls) but changes rarely: refresh hourly.
 app.get('/api/rwas', cached('rwas', 3_600_000, () => cg.getRwas()));
 
-app.get('/api/tokens/multi', async (req, res, next) => {
+app.get('/api/tokens/multi', multiLookupLimiter, (req, res, next) => {
   const raw = String(req.query.addresses ?? '').trim();
   const addresses = raw.split(',').map((a) => a.trim()).filter(Boolean).slice(0, 30);
   if (!addresses.length || addresses.some((a) => !SOLANA_ADDRESS.test(a))) {
@@ -358,12 +441,8 @@ app.get('/api/tokens/multi', async (req, res, next) => {
       error: { code: 'INVALID_ADDRESS', message: 'Provide ?addresses=<comma-separated Solana addresses> (32–44 base58 characters each).' },
     });
   }
-  try {
-    const data = await cg.getTokensMulti(addresses);
-    res.json({ ...data, meta: { cached: false, served_at: new Date().toISOString() } });
-  } catch (err) {
-    next(err);
-  }
+  const normKey = [...new Set(addresses)].sort().join(',');
+  return cached(`tokens-multi:${normKey}`, cacheLib.DEFAULT_TTL_MS, () => cg.getTokensMulti(addresses))(req, res, next);
 });
 
 app.get('/api/token/:address/chart', (req, res, next) => {
@@ -378,7 +457,7 @@ app.get('/api/token/:address/chart', (req, res, next) => {
 
 /* ------------------- Jupiter In-App Swap & Solana Blinks ---------------- */
 
-app.get('/api/swap/quote', async (req, res, next) => {
+app.get('/api/swap/quote', swapBuildLimiter, async (req, res, next) => {
   const outputMint = String(req.query.outputMint ?? '').trim();
   const amountSol = req.query.amountSol ?? req.query.amount ?? '0.1';
   const slippageBps = req.query.slippageBps ?? '100';
@@ -401,7 +480,7 @@ app.get('/api/swap/quote', async (req, res, next) => {
   }
 });
 
-app.post('/api/swap/tx', async (req, res, next) => {
+app.post('/api/swap/tx', swapBuildLimiter, async (req, res, next) => {
   const userPublicKey = String(req.body?.userPublicKey ?? '').trim();
   const quoteResponse = req.body?.quoteResponse;
   if (!SOLANA_ADDRESS.test(userPublicKey)) {
@@ -417,9 +496,15 @@ app.post('/api/swap/tx', async (req, res, next) => {
   }
 });
 
-app.post('/api/swap/send', async (req, res, next) => {
+app.post('/api/swap/send', swapBroadcastLimiter, async (req, res, next) => {
+  const signedTx = req.body?.signedTransaction;
+  if (typeof signedTx !== 'string' || signedTx.length < 32 || signedTx.length > 4096) {
+    return res.status(400).json({
+      error: { code: 'INVALID_SIGNED_TX', message: 'Provide a valid base64 signedTransaction (max 4 KB).' },
+    });
+  }
   try {
-    const sent = await actions.broadcastSignedTransaction(req.body?.signedTransaction);
+    const sent = await actions.broadcastSignedTransaction(signedTx);
     res.json({ ...sent, meta: { served_at: new Date().toISOString() } });
   } catch (err) {
     next(err);
@@ -441,7 +526,7 @@ app.get('/api/actions/token/:address', async (req, res) => {
   }
 });
 
-app.post('/api/actions/token/:address', async (req, res) => {
+app.post('/api/actions/token/:address', swapBuildLimiter, async (req, res) => {
   const address = String(req.params.address ?? '').trim();
   const account = String(req.body?.account ?? '').trim();
   const amountSol = Number(req.query.amount ?? '0.1');
@@ -496,7 +581,7 @@ app.get('/api/alerts/status', (req, res) => {
   });
 });
 
-app.post('/api/alerts/telegram', async (req, res, next) => {
+app.post('/api/alerts/telegram', telegramAlertLimiter, async (req, res, next) => {
   const botToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
   if (!botToken) {
     return res.status(400).json({
@@ -506,11 +591,41 @@ app.post('/api/alerts/telegram', async (req, res, next) => {
       },
     });
   }
+
+  const expectedSecret = String(process.env.TELEGRAM_ALERT_SECRET || '').trim();
+  const allowedChats = new Set(
+    String(process.env.TELEGRAM_ALLOWED_CHAT_IDS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  if (!expectedSecret && !allowedChats.size) {
+    return res.status(403).json({
+      error: {
+        code: 'ALERT_AUTH_REQUIRED',
+        message: 'Configure TELEGRAM_ALERT_SECRET or TELEGRAM_ALLOWED_CHAT_IDS on the server to prevent unauthorized bot dispatch.',
+      },
+    });
+  }
+
+  const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const suppliedSecret = String(req.headers['x-alert-token'] || authHeader || '').trim();
+  if (expectedSecret && !timingSafeMatch(suppliedSecret, expectedSecret)) {
+    return res.status(401).json({
+      error: { code: 'UNAUTHORIZED', message: 'Valid X-Alert-Token or Bearer secret is required.' },
+    });
+  }
+
   const chatId = String(req.body?.chatId ?? '').trim();
-  const text = String(req.body?.text ?? '').trim().slice(0, 3500);
-  if (!/^@?[A-Za-z0-9_-]{3,64}$/.test(chatId) || !text) {
+  const text = String(req.body?.text ?? '').trim().slice(0, 1000);
+  if (!/^@?-?[A-Za-z0-9_]{3,64}$/.test(chatId) || !text) {
     return res.status(400).json({
-      error: { code: 'INVALID_ALERT_PAYLOAD', message: 'Provide valid chatId and alert text.' },
+      error: { code: 'INVALID_ALERT_PAYLOAD', message: 'Provide valid chatId and alert text (max 1000 chars).' },
+    });
+  }
+  if (allowedChats.size && !allowedChats.has(chatId)) {
+    return res.status(403).json({
+      error: { code: 'CHAT_NOT_ALLOWED', message: 'Target chatId is not in TELEGRAM_ALLOWED_CHAT_IDS.' },
     });
   }
   try {

@@ -5,103 +5,122 @@ Project notes live in `PROJECT.md`; setup and judge-facing docs live in `README.
 
 ## Stack
 
-- **Frontend** — static HTML/CSS/JS in `web/`. No framework, iOS-style layout.
-- **Backend** — Node.js + Express in `server/`. It serves `web/` and the `/api/*`
-  proxy on the same origin.
-- **Why a backend exists** — the CoinGecko API key must never reach the browser.
-  The frontend calls only `/api/...`; the key is read from `COINGECKO_API_KEY` in
-  the server environment.
-- **Run locally** — `cd server && npm install && npm start` serves the UI and API
-  at `http://localhost:8140`.
-- **Deploy** — one origin behind nginx with TLS; see `DEPLOY-NGINX.md`.
+- **Frontend** — static HTML/CSS/JS in `web/` (zero framework build step). Responsive
+  12-column Bento grid (`max-width: 1040px` on desktop, fluid single-column on mobile),
+  shared offscreen WebGL2 Liquid Glass surface engine (with automatic CSS frosted-glass
+  fallback), and `Geist` / `Geist Mono` typography.
+- **Backend** — Node.js + Express in `server/`. Serves `web/`, the `/api/*` CoinGecko
+  + Jupiter proxy, Solana Actions/Blinks (`actions.json`, `/blink/*`), and OpenGraph
+  share previews (`/share/*`) on the same origin.
+- **Why a backend exists** — `COINGECKO_API_KEY` must never reach the browser. The
+  frontend calls only `/api/...`; the key is read exclusively from the server environment.
+- **Run locally** — `cd server && npm install && npm start` serves the UI and API at
+  `http://localhost:8140`.
+- **Deploy** — single origin behind nginx with TLS (`trust proxy` enabled for accurate
+  client IP rate limiting); see `DEPLOY-NGINX.md`.
 
 ## Repo structure
 
 ```
 COINCAST/
-├── web/                  # frontend — HTML, CSS, JS
+├── web/                  # frontend — vanilla HTML, CSS, JS, brand icons
 │   ├── index.html
 │   ├── app.js
-│   └── styles.css
-├── server/               # backend — Express proxy
-│   ├── server.js         # routes, cache wrapper, static web/
-│   ├── coingecko.js      # CoinGecko calls + response shaping + signal math
-│   ├── cache.js          # TTL cache with stale-if-error
-│   └── scripts/smoke.js  # live endpoint checks (npm run smoke)
-├── docs/screenshots/     # README images
-├── .env.example          # key placeholder, no real key
-├── README.md             # setup, API mapping, screenshots
-├── PROJECT.md            # product notes
+│   ├── styles.css
+│   ├── icon.svg          # monochrome browser favicon
+│   ├── icon-512.png      # fallback share/touch icon
+│   └── coingecko-logo.png
+├── server/               # backend — Express proxy + Solana Actions + Jupiter
+│   ├── server.js         # routes, tiered per-IP rate limiters, cache wrapper, share routes
+│   ├── coingecko.js      # CoinGecko + GeckoTerminal calls, tri-state safety shaping, signals
+│   ├── solana_actions.js # Solana Actions v2.2 Blinks, safety verdict, Jupiter quote/tx/send
+│   ├── cache.js          # TTL cache with stale-if-error retention
+│   └── scripts/smoke.js  # live end-to-end verification suite (npm run smoke)
+├── docs/screenshots/     # README screenshots
+├── .env.example          # environment template (no secrets)
+├── README.md             # setup, API mapping, Solana & CoinGecko architecture
+├── PROJECT.md            # product & engineering notes
 ├── ARCHITECTURE.md       # this file
-└── DEPLOY-NGINX.md       # deploy runbook
+└── DEPLOY-NGINX.md       # nginx + certbot deployment runbook
 ```
 
 ## API contract
 
-The frontend only calls these endpoints. CoinGecko is never called from the
-browser.
+The frontend only calls same-origin endpoints. CoinGecko is never called directly from
+the browser.
 
-| Proxy endpoint | CoinGecko behind it | Notes |
+### CoinGecko & GeckoTerminal data routes
+
+| Proxy endpoint | Upstream behind it | Notes |
 |---|---|---|
-| `GET /api/portfolio?address=<wallet>` | `/onchain/wallets/{address}/balances?networks=solana` | Fungible SPL tokens only; NFT holdings are not returned upstream. |
-| `GET /api/pnl?address=<wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` | Realized / unrealized PnL, read-only. |
-| `GET /api/safety?address=<wallet>` | `/onchain/networks/solana/tokens/{address}/info` per top holding | Mint/freeze authority, honeypot, GT score. |
-| `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` | Batch logos/names, max 30 addresses, not cached. |
-| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info`, `/pools` | Pool-name fallback for very fresh tokens. |
-| `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` | 4h bars, about 7 days. |
-| `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` | Flattened address index; cached 1 hour. |
-| `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` | `native_volume_24h_usd` excludes stablecoins. |
-| `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` | Pools under 48h old, FDV ≥ $1M, wash-trade filters. |
-| `GET /api/nfts` | `/nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` | Curated collections only. |
-| `GET /api/nfts/:id` | `/nfts/{id}` | Single collection detail. |
-| `GET /api/greed` | `/global` + `/global/fear_and_greed_chart?days=7` | CoinGecko Fear & Greed Index; global, not Solana-only. |
-| `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` | Trend signals, never price forecasts. |
-| `GET /api/health` | `/ping` | Key + upstream + cache status. |
+| `GET /api/portfolio?address=<wallet>` | `/onchain/wallets/{address}/balances?networks=solana` | Fungible SPL + native SOL balances; merges duplicate token accounts. |
+| `GET /api/pnl?address=<wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` | Realized (Closed) & unrealized (Open) PnL, read-only. |
+| `GET /api/safety?address=<wallet>` | `/onchain/networks/solana/tokens/{address}/info` per top holding | Tri-state (`true` / `false` / `null`) mint, freeze, honeypot & GT score. |
+| `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` | Batch logos/prices/decimals (max 30 per batch), cached 60s by normalized set. |
+| `GET /api/token/:address` | `/coins/solana/contract/{address}` + Onchain `/tokens/{address}` (`/info`, `/pools`) | Contract overview, pool liquidity, 24h buys/sells & tri-state safety audit. |
+| `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` | 4h OHLC bars (~7 days). |
+| `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` | Flattened Solana RWA address index; cached 1 hour. |
+| `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` | Reports both ecosystem total and `native_volume_24h_usd` (no stablecoins). |
+| `GET /api/market/global` | `/global` + `/coins/markets?order=market_cap_desc` + `/coins/list?include_platform=true` | Global market cap, BTC/ETH/SOL dominance, top coins, gainers & Solana spotlight tags. |
+| `GET /api/coin/:id` | `/coins/{id}` | Global coin detail (rank, price, MCap, FDV, ATH, supply, Solana mint & links). |
+| `GET /api/coin/:id/chart` | `/coins/{id}/ohlc?days=7` | 7-day OHLC candlestick history for any global coin. |
+| `GET /api/coins/multi?ids=<csv>` | `/coins/markets?ids={csv}` | Batch live figures for up to 30 global coin IDs (cached 60s). |
+| `GET /api/gems` | `/onchain/networks/solana/new_pools` + `/onchain/pools/megafilter` | Fresh pools (`<=48h`), FDV >= $1M, wash-trade & liquidity filters. |
+| `GET /api/nfts` | `/nfts/markets?asset_platform_id=solana&order=h24_volume_usd_desc` | Curated Solana NFT collections sorted by 24h volume momentum. |
+| `GET /api/nfts/:id` | `/nfts/{id}` | Collection floor, 24h volume, supply & owners. |
+| `GET /api/greed` | `/global` + `/global/fear_and_greed_chart?days=7` | CoinGecko Fear & Greed Index (0–100) + 7-day history. |
+| `GET /api/trends` | `/onchain/networks/solana/trending_pools` + `/coins/{id}/ohlc` | Observed momentum & volume-turnover signals (never price predictions). |
+| `GET /api/health` | `/ping` | Upstream latency, API key presence & cache metrics. |
 
-`GET /api` returns the same list as JSON. Unknown `/api/*` paths return a JSON
-404.
+### Solana Actions (Blinks), Jupiter Swap, Share & Alert routes
 
-## Proxy rules
+| Endpoint | Purpose | Protection & behavior |
+|---|---|---|
+| `GET /actions.json` | Solana Actions v2.2 domain mapping (`/blink/*` ↔ `/api/actions/token/*`) | CORS-enabled for Blink clients. |
+| `GET /api/actions/token/:address` | Action metadata with token icon, stats & CoinCast safety verdict | Blocks action buttons automatically when `is_honeypot === true`. |
+| `POST /api/actions/token/:address` | Builds unsigned Jupiter `VersionedTransaction` for Blink wallets | Rate-limited (`30/min` per IP); blocks honeypots. |
+| `GET /api/swap/quote` | Live SOL → token Jupiter route quote & price impact | Rate-limited (`30/min` per IP); validates base58 mint & SOL amount. |
+| `POST /api/swap/tx` | Builds unsigned base64 `VersionedTransaction` for connected wallet | Rate-limited (`30/min` per IP); never handles private keys. |
+| `POST /api/swap/send` | Broadcasts user-signed base64 transaction to Solana RPC | Rate-limited (`12/min` per IP); strict 4 KB base64 size check. |
+| `GET /blink/:address`, `GET /share/*` | Dynamic OpenGraph/Twitter share HTML & SSRF-safe cached coin icon proxy | Same-origin `/share/icon/*` raster validation (`<=4 MB`, image MIME only). |
+| `GET /api/alerts/status` | Reports whether optional server Telegram bot / referral fee is enabled | Read-only status metadata. |
+| `POST /api/alerts/telegram` | Optional server Telegram alert dispatch | Rate-limited (`5/min` per IP) + requires `TELEGRAM_ALERT_SECRET` or `TELEGRAM_ALLOWED_CHAT_IDS`. |
 
-- Key comes from `process.env.COINGECKO_API_KEY` only; header
-  `x-cg-pro-api-key`; base `https://pro-api.coingecko.com/api/v3`.
-- Solana addresses are validated as 32–44 base58 characters before any upstream
-  call; NFT ids allow letters, digits and hyphens.
-- Cache: 60s per endpoint, keyed per wallet/token where relevant. `/api/rwas`
-  refreshes hourly; `/api/tokens/multi` is not cached.
-- Every response carries `meta: { cached, age_seconds, served_at }` and
-  `X-Cache: HIT|MISS|STALE`, `X-Cache-Age`.
-- On upstream failure, a recent good payload is served with `"stale": true`; if
-  there is nothing to serve, the client gets an honest error, never sample data.
-- "Live" means 60-second polling of cached data, not real-time ticks.
+## Security, rate limiting & proxy rules
 
-## Data honesty
+- **API key isolation** — `COINGECKO_API_KEY` stays strictly on the server (`x-cg-pro-api-key`
+  to `https://pro-api.coingecko.com/api/v3`).
+- **Input validation & body limits** — JSON bodies are capped at `8kb`; Solana addresses
+  are validated against `^[1-9A-HJ-NP-Za-km-z]{32,44}$`; coin and NFT slugs are strictly
+  whitelisted before any upstream request.
+- **Tiered per-IP rate limiting** — memory-bounded fixed-window limiters emit standard
+  `RateLimit-*` and `Retry-After` headers (`180/min` baseline `/api`, `45/min` batch
+  `/multi`, `30/min` swap quote/build, `12/min` signed tx broadcast, `5/min` Telegram).
+- **Telegram abuse lock** — even if `TELEGRAM_BOT_TOKEN` is configured, `POST /api/alerts/telegram`
+  refuses anonymous public dispatch (`403 ALERT_AUTH_REQUIRED`) unless authenticated via
+  timing-safe `TELEGRAM_ALERT_SECRET` (`X-Alert-Token` / `Bearer`) or restricted to
+  `TELEGRAM_ALLOWED_CHAT_IDS`.
+- **Caching & stale-if-error** — `60s` TTL cache (`1h` for `/api/rwas`) with `X-Cache: HIT|MISS|STALE`.
+  If upstream fails within 10 minutes of a good fetch, the cached payload is served with
+  `meta.stale: true`.
 
-- Trend signals describe what already happened (pool 24h change and 30-minute
-  OHLC close-to-close change). They are labelled signals, never forecasts.
-- Gems use FDV because market cap is often null for unverified tokens, and pools
-  without real volume/liquidity are dropped.
-- Volume is reported both as the `solana-ecosystem` category total (which
-  includes USDT/USDC/LINK) and as native volume with stablecoins excluded.
-- Portfolio is read-only and covers fungible SPL tokens only.
-- Every number comes from CoinGecko or GeckoTerminal. Attribution is shown in
-  the UI, next to the data.
+## Safety honesty (Tri-state model)
+
+- Authority and honeypot fields are normalized as **tri-state** (`true` | `false` | `null` for
+  unknown/unindexed), never coercing missing data to `false`.
+- Pool liquidity (`reserve_in_usd`) preserves `null` when unavailable rather than coercing
+  `null` to `$0`.
+- Both `summarizeTokenSafety()` (backend Blinks) and `computeSafetyVerdict()` (frontend
+  scanner) only emit **`Clear Forecast`** when `mint_authority === false`,
+  `freeze_authority === false`, and pool liquidity is verified. When authority audit or
+  pool liquidity is missing, CoinCast returns **`Insufficient Data`** and displays a
+  verification warning inside the Jupiter Swap drawer.
 
 ## Frontend contract
 
-- Talks only to `/api/...` and never sees an API key.
-- Polls every 60 seconds; panels keep their last snapshot while a refresh is in
-  flight.
-- Connection status lives in the notch: Initializing… / Connecting… / Live /
-  Offline.
-- If an endpoint fails, the panel shows an error card. There is no mock/sample
-  fallback.
-- Mobile-first column (430px) that stays usable on desktop.
-
-## Deploy
-
-The API and UI are served from one Node process. nginx terminates TLS and
-proxies to it (`127.0.0.1:8141` on the demo host). `DEPLOY-NGINX.md` has the
-server block and certbot steps. The process is currently started outside a
-service manager, so a reboot needs a manual restart; a systemd unit is the
-obvious next step.
+- Talks only to same-origin `/api/...`.
+- Polls every 60 seconds; when a background refresh fails, **retains the last-known-good
+  snapshot** across all tabs (`Forecast`, `Market`, `Wallet`, `Signals`) and switches the
+  status notch to `Stale` (`Initializing…` / `Syncing…` / `Live` / `Stale` / `Offline`).
+- Cold-boot failures with no prior snapshot render an honest error card — never fake or
+  sample market data.

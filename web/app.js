@@ -363,13 +363,27 @@ async function ep(name, path, timeoutMs) {
   if (fresh) return hit.data;
   const live = await fetchApi(path, timeoutMs);
   if (live != null) {
-    epCache[name] = { data: live, ts: Date.now(), force: false, source: "live" };
+    const isUpstreamStale = Boolean(live.meta && live.meta.stale);
+    epCache[name] = {
+      data: live,
+      ts: isUpstreamStale && hit ? hit.ts : Date.now(),
+      force: false,
+      source: isUpstreamStale ? "stale" : "live",
+    };
     if (!splashDismissed && SPLASH_STATUS_BY_EP[name]) {
       setSplashStatus(SPLASH_STATUS_BY_EP[name]);
     }
     updateIsland();
+    return live;
   }
-  return live;
+  if (hit && hit.data != null) {
+    hit.force = false;
+    hit.source = "stale";
+    updateIsland();
+    return hit.data;
+  }
+  updateIsland();
+  return null;
 }
 
 /* ---------------- Status Notch ---------------- */
@@ -386,12 +400,21 @@ function updateIsland() {
     label.textContent = viewHasData ? "Syncing…" : "Initializing…";
     return;
   }
-  const hasLive =
-    Object.values(epCache).some((c) => c.source === "live") ||
-    (state.wallet && pfSrc === "live");
-  if (!hasLive) {
+  const cacheVals = Object.values(epCache);
+  const hasAnyData =
+    cacheVals.some((c) => c.source === "live" || c.source === "stale") ||
+    (state.wallet && (pfSrc === "live" || pfSrc === "stale"));
+  if (!hasAnyData) {
     dot.className = "dot err";
     label.textContent = "Offline";
+    return;
+  }
+  const hasStale =
+    (state.tab === "portfolio" && state.wallet && pfSrc === "stale") ||
+    cacheVals.some((c) => c.source === "stale");
+  if (hasStale) {
+    dot.className = "dot connecting";
+    label.textContent = "Stale";
     return;
   }
   dot.className = "dot live";
@@ -1847,20 +1870,27 @@ async function loadPortfolioView() {
     setSplashStatus("Inspecting Solana wallet balances…");
     const live = await fetchApi("/api/portfolio?address=" + encodeURIComponent(state.wallet), 20000);
     if (!live) {
-      pfSrc = null;
+      if (state.wallet === pfAddr && pfData) {
+        data = pfData;
+        pfSrc = "stale";
+        updateIsland();
+      } else {
+        pfSrc = null;
+        updateIsland();
+        root.innerHTML = viewErrorHtml(
+          "Wallet data could not be loaded — double-check the Solana address and try again.",
+        ) + portfolioFormHtml();
+        dismissSplash();
+        return;
+      }
+    } else {
+      data = live;
+      pfSrc = Boolean(live.meta && live.meta.stale) ? "stale" : "live";
+      pfAddr = state.wallet;
+      pfTs = Date.now();
+      pfData = data;
       updateIsland();
-      root.innerHTML = viewErrorHtml(
-        "Wallet data could not be loaded — double-check the Solana address and try again.",
-      ) + portfolioFormHtml();
-      dismissSplash();
-      return;
     }
-    data = live;
-    pfSrc = "live";
-    pfAddr = state.wallet;
-    pfTs = Date.now();
-    pfData = data;
-    updateIsland();
   }
 
   root.innerHTML = portfolioResultHtml(data, pfContext);
@@ -1872,8 +1902,8 @@ async function loadPortfolioView() {
     fetchApi("/api/safety?address=" + encodeURIComponent(state.wallet), 25000),
     ep("rwas", "/api/rwas", 20000),
   ]);
-  const pnl = pnlLive && pnlLive.tokens ? pnlLive : null;
-  const safety = safetyLive && safetyLive.checked ? safetyLive : null;
+  const pnl = pnlLive && pnlLive.tokens ? pnlLive : (pfContext && state.wallet === pfAddr ? pfContext.pnl : null);
+  const safety = safetyLive && safetyLive.checked ? safetyLive : (pfContext && state.wallet === pfAddr ? pfContext.safety : null);
 
   const holdingAddrs = [...new Set(
     (data.holdings || [])
@@ -2110,7 +2140,7 @@ function drawChart() {
 
 async function loadAlertsView() {
   placeholderIfEmpty($("#alert-root"), 3);
-  const t = await ep("trends", "/api/trends");
+  const t = await ep("trends", "/api/trends", 15000);
 
   if (!t || !Array.isArray(t.signals)) {
     $("#alert-root").innerHTML = viewErrorHtml(
@@ -2199,16 +2229,24 @@ function gtScoreBadge(score) {
 
 function honeypotBadgeHtml(safe) {
   if (!safe) return "Unverified";
-  if (safe.is_honeypot) return '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>";
+  if (safe.is_honeypot === true) return '<span class="flag f-bad">' + svgIcon("flame", "sm") + "Blocked</span>";
   const st = String(safe.honeypot_status || "").trim().toLowerCase();
-  if (st === "no" || st === "false" || st === "0") return '<span class="flag f-ok">Clear</span>';
+  if (safe.is_honeypot === false || st === "no" || st === "false" || st === "0") {
+    return '<span class="flag f-ok">Clear</span>';
+  }
+  return "Unverified";
+}
+
+function authorityBadgeHtml(flagVal, iconName) {
+  if (flagVal === true) return '<span class="flag f-warn">' + svgIcon(iconName, "sm") + "On</span>";
+  if (flagVal === false) return '<span class="flag f-ok">Off</span>';
   return "Unverified";
 }
 
 function computeSafetyVerdict(d) {
   const safe = d.safety;
-  const liq = d.reserve_in_usd;
-  const vol = d.volume_24h_usd;
+  const liq = d.reserve_in_usd != null && Number.isFinite(Number(d.reserve_in_usd)) ? Number(d.reserve_in_usd) : null;
+  const vol = d.volume_24h_usd != null && Number.isFinite(Number(d.volume_24h_usd)) ? Number(d.volume_24h_usd) : null;
   const buys = d.buys_24h;
   const sells = d.sells_24h;
   const totalTrades = (buys ?? 0) + (sells ?? 0);
@@ -2218,12 +2256,12 @@ function computeSafetyVerdict(d) {
   const severe = [];
   const cautions = [];
 
-  if (safe?.is_honeypot) severe.push("Token is flagged as a honeypot — selling may be restricted.");
+  if (safe?.is_honeypot === true) severe.push("Token is flagged as a honeypot — selling may be restricted.");
   if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low GeckoTerminal trust score (" + Math.round(safe.gt_score) + "/100).");
-  if (liq != null && liq < 5_000 && (vol ?? 0) > 0) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
+  if (liq != null && liq < 5_000) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
 
-  if (safe?.mint_authority) cautions.push("New coins can still be created by the issuer (normal for tokenized stocks, risky for memecoins).");
-  if (safe?.freeze_authority) cautions.push("Issuer can freeze token transfers in wallets.");
+  if (safe?.mint_authority === true) cautions.push("New coins can still be created by the issuer (normal for tokenized stocks, risky for memecoins).");
+  if (safe?.freeze_authority === true) cautions.push("Issuer can freeze token transfers in wallets.");
   if (safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 60) {
     cautions.push("Concentrated supply: top 10 wallets hold " + numID(safe.top_10_holders_pct, 1, 1) + "%.");
   }
@@ -2240,12 +2278,30 @@ function computeSafetyVerdict(d) {
   if (cautions.length) {
     return { cls: "v-caution", icon: "shieldAlert", title: "Proceed with Caution", reasons: cautions };
   }
-  if (!safe && liq == null) return null;
+
+  const missing = [];
+  if (!safe) {
+    missing.push("On-chain mint, freeze, and holder safety audit is not yet indexed for this token.");
+  } else if (safe.mint_authority == null || safe.freeze_authority == null) {
+    missing.push("Mint or freeze authority status could not be verified upstream.");
+  }
+  if (liq == null) {
+    missing.push("Active DEX pool liquidity is unavailable — verify pool depth before trading.");
+  }
+  if (missing.length) {
+    return {
+      cls: "v-unknown",
+      icon: "shieldAlert",
+      title: "Insufficient Data — Safety Unverified",
+      reasons: missing,
+    };
+  }
+
   return {
     cls: "v-clear",
     icon: "shieldCheck",
     title: "Clear Forecast — No Major Red Flags",
-    reasons: ["Supply is fixed (no minting), wallets cannot be frozen, and no severe liquidity warnings were found."],
+    reasons: ["Supply is fixed (no minting), wallets cannot be frozen, and pool liquidity is verified."],
   };
 }
 
@@ -2760,8 +2816,8 @@ function tokenDetailHtml(d) {
       (safe
         ? '<div class="dl-grid">' +
             (safe.gt_score != null ? statTile("Trust score", gtScoreBadge(safe.gt_score)) : "") +
-            statTile("New minting", safe.mint_authority ? '<span class="flag f-warn">' + svgIcon("key", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
-            statTile("Wallet freeze", safe.freeze_authority ? '<span class="flag f-warn">' + svgIcon("lock", "sm") + "On</span>" : '<span class="flag f-ok">Off</span>') +
+            statTile("New minting", authorityBadgeHtml(safe.mint_authority, "key")) +
+            statTile("Wallet freeze", authorityBadgeHtml(safe.freeze_authority, "lock")) +
             statTile("Honeypot check", honeypotBadgeHtml(safe)) +
             (safe.top_10_holders_pct != null ? statTile("Top 10 wallets", numID(safe.top_10_holders_pct, 1, 1) + "%") : "") +
             (safe.developer_holding_percentage != null ? statTile("Creator holds", numID(safe.developer_holding_percentage, 1, 1) + "%") : "") +
@@ -2782,7 +2838,14 @@ function tokenDetailHtml(d) {
     (verdictObj ? verdictObj.title : "Safety Check") +
     (d.price_usd != null ? " · " + fmtPrice(d.price_usd) : "") +
     (d.reserve_in_usd != null ? " · Liq " + fmtUsd(d.reserve_in_usd) : "");
-  const blockedSwap = Boolean(d.safety && d.safety.is_honeypot);
+  const blockedSwap = Boolean(d.safety && d.safety.is_honeypot === true);
+  const swapWarnMsg = verdictObj && verdictObj.cls === "v-storm"
+    ? "High-risk safety flags detected below. Double-check liquidity and authorities before swapping."
+    : (verdictObj && verdictObj.cls === "v-unknown"
+      ? "Safety or liquidity data is incomplete for this token. Verify the contract on Solscan before swapping."
+      : (verdictObj && verdictObj.cls === "v-caution"
+        ? "Caution flags detected on this token. Review the safety breakdown below before swapping."
+        : ""));
 
   const swapPanelHtml = !isNativeSol
     ? '<div id="inapp-swap-panel" class="swap-panel" hidden>' +
@@ -2790,8 +2853,8 @@ function tokenDetailHtml(d) {
           '<span>' + svgIcon("swap", "sm") + "Instant Swap · Routed by Jupiter</span>" +
           '<span class="mpill">1% max slippage</span>' +
         "</div>" +
-        (verdictObj && verdictObj.cls === "v-storm"
-          ? '<div class="swap-warn">' + svgIcon("alertTriangle", "sm") + "<span>High-risk safety flags detected below. Double-check liquidity and authorities before swapping.</span></div>"
+        (swapWarnMsg
+          ? '<div class="swap-warn">' + svgIcon("alertTriangle", "sm") + "<span>" + esc(swapWarnMsg) + "</span></div>"
           : "") +
         (blockedSwap
           ? '<div class="swap-warn">' + svgIcon("flame", "sm") + "<span>Swap disabled in CoinCast because honeypot risk was flagged for this token.</span></div>"

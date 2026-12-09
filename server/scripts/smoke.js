@@ -301,6 +301,82 @@ async function hit(label, path, check, expectedStatus = 200) {
     return null;
   }));
 
+  // P0 Safety Scanner honesty assertions (null safety / null liquidity must never false-positive as Clear Forecast or $0)
+  results.push((() => {
+    const { summarizeTokenSafety } = require('../solana_actions');
+    const noSafety = summarizeTokenSafety({ reserve_in_usd: 150_000, safety: null });
+    const nullLiq = summarizeTokenSafety({
+      reserve_in_usd: null,
+      safety: { mint_authority: false, freeze_authority: false, is_honeypot: null },
+    });
+    const verifiedSafe = summarizeTokenSafety({
+      reserve_in_usd: 150_000,
+      safety: { mint_authority: false, freeze_authority: false, is_honeypot: null },
+    });
+    let problem = null;
+    if (noSafety.level !== 'unknown' || noSafety.badge !== 'Insufficient Data') {
+      problem = `expected Insufficient Data when safety=null, got ${JSON.stringify(noSafety)}`;
+    } else if (nullLiq.level !== 'unknown' || /\$0\b/.test(nullLiq.summary)) {
+      problem = `expected Insufficient Data (not $0) when reserve_in_usd=null, got ${JSON.stringify(nullLiq)}`;
+    } else if (verifiedSafe.level !== 'safe' || verifiedSafe.badge !== 'Clear Forecast') {
+      problem = `expected Clear Forecast when authorities=false & liq=150k, got ${JSON.stringify(verifiedSafe)}`;
+    }
+    console.log(`\n${problem ? 'FAIL' : 'PASS'} P0 safety tri-state & null-liquidity guard — summarizeTokenSafety()`);
+    if (problem) console.log(`  problem: ${problem}`);
+    return !problem;
+  })());
+
+  // P1 Rate-limit & abuse-protection checks
+  results.push(await hitRaw('P1 API rate-limit headers present', '/api/alerts/status', (res) => {
+    const limit = Number(res.headers.get('ratelimit-limit'));
+    const rem = Number(res.headers.get('ratelimit-remaining'));
+    if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(rem)) {
+      return `missing RateLimit-* headers (limit=${res.headers.get('ratelimit-limit')})`;
+    }
+    return null;
+  }));
+
+  results.push(await (async () => {
+    const startedAt = Date.now();
+    try {
+      const res = await fetch(BASE + '/api/swap/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signedTransaction: '' }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const body = await res.json().catch(() => null);
+      const ms = Date.now() - startedAt;
+      const limit = res.headers.get('ratelimit-limit');
+      const ok = res.status === 400 && body?.error?.code === 'INVALID_SIGNED_TX' && limit === '12';
+      console.log(`\n${ok ? 'PASS' : 'FAIL'} P1 swap/send payload guard & 12/min rate limit — POST /api/swap/send → ${res.status} in ${ms}ms (limit: ${limit})`);
+      return ok;
+    } catch (err) {
+      console.log(`\nFAIL P1 swap/send payload guard — ${err.message}`);
+      return false;
+    }
+  })());
+
+  results.push(await (async () => {
+    const startedAt = Date.now();
+    try {
+      const res = await fetch(BASE + '/api/alerts/telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: '@testchannel', text: 'smoke test' }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const ms = Date.now() - startedAt;
+      const limit = res.headers.get('ratelimit-limit');
+      const ok = [400, 401, 403].includes(res.status) && limit === '5';
+      console.log(`\n${ok ? 'PASS' : 'FAIL'} P1 telegram endpoint locked & 5/min rate limit — POST /api/alerts/telegram → ${res.status} in ${ms}ms (limit: ${limit})`);
+      return ok;
+    } catch (err) {
+      console.log(`\nFAIL P1 telegram endpoint lock — ${err.message}`);
+      return false;
+    }
+  })());
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);
   process.exit(passed === results.length ? 0 : 1);
