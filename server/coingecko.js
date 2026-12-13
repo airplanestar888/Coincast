@@ -2,7 +2,7 @@
 
 /**
  * Every CoinGecko call COINCAST makes, plus the shaping that turns raw
- * CoinGecko/GeckoTerminal payloads into the flat objects `web/` consumes.
+ * CoinGecko Pro & Onchain payloads into the flat objects `web/` consumes.
  *
  * Rules baked in here:
  *  - The API key lives only in process.env.COINGECKO_API_KEY and is only ever
@@ -302,8 +302,8 @@ const rwaIssuer = (id) => cgGet(`/rwas/issuers/${encodeURIComponent(id)}`);
 /* ------------------------------------------------------------------ */
 
 /**
- * Picks the first valid HTTP(S) image URL and rejects GeckoTerminal's
- * literal `"missing.png"` placeholder so fallback chains keep searching.
+ * Picks the first valid HTTP(S) image URL and rejects upstream
+ * literal `"missing.png"` placeholders so fallback chains keep searching.
  */
 function validImageUrl(...candidates) {
   for (const raw of candidates) {
@@ -318,7 +318,7 @@ function validImageUrl(...candidates) {
 
 const SOLANA_ICON_URL = 'https://coin-images.coingecko.com/coins/images/4128/large/solana.png';
 
-/** Indexes a GeckoTerminal `included` array so pools can be joined to tokens. */
+/** Indexes a CoinGecko Onchain JSON:API `included` array so pools can be joined to tokens. */
 function indexIncluded(included) {
   const map = new Map();
   for (const item of Array.isArray(included) ? included : []) map.set(item.id, item);
@@ -374,7 +374,7 @@ function poolSummary(pool, included) {
     change_1h_pct: num(attrs.price_change_percentage?.h1),
     buys_24h: num(attrs.transactions?.h24?.buys),
     sells_24h: num(attrs.transactions?.h24?.sells),
-    url: attrs.address ? `https://www.geckoterminal.com/solana/pools/${attrs.address}` : null,
+    url: attrs.address ? `https://solscan.io/account/${attrs.address}` : null,
   };
 }
 
@@ -1058,7 +1058,7 @@ async function getGreed() {
 /* ------------------------------------------------------------------ */
 
 /**
- * Attributes of the token's top pool (GeckoTerminal sorts by 24h volume). For
+ * Attributes of the token's top pool (CoinGecko Onchain sorts by 24h volume). For
  * tokens CoinGecko has not listed, this is the only source of price, FDV and
  * volume — `/tokens/{address}/info` has metadata but no market numbers.
  */
@@ -1256,8 +1256,8 @@ function shapeTokenSafety(attrs, address, regulatedOverride = null) {
       image: null,
       safety_verified: false,
       is_regulated_issuer: isRegulated,
-      gt_score: null,
-      gt_verified: false,
+      trust_score: null,
+      trust_verified: false,
       is_honeypot: null,
       honeypot_status: null,
       mint_authority: null,
@@ -1285,8 +1285,8 @@ function shapeTokenSafety(attrs, address, regulatedOverride = null) {
     safety_verified: mintTri !== null && freezeTri !== null,
     is_regulated_issuer: isRegulated,
     issuer_authorities: issuerAuthorities,
-    gt_score: num(attrs.gt_score),
-    gt_verified: Boolean(attrs.gt_verified),
+    trust_score: num(attrs.gt_score ?? attrs.trust_score),
+    trust_verified: Boolean(attrs.gt_verified ?? attrs.trust_verified),
     is_honeypot: hpTri,
     honeypot_status:
       typeof attrs.is_honeypot === 'string'
@@ -1307,7 +1307,7 @@ function shapeTokenSafety(attrs, address, regulatedOverride = null) {
 
 /**
  * One read of a wallet's top holdings for red flags: mint/freeze authority,
- * honeypot flag and GT score. Checks the biggest positions up front (the rest
+ * honeypot flag and trust score. Checks the biggest positions up front (the rest
  * are checked when their row is expanded) so the summary costs ~9 calls,
  * cached for 60s like everything else.
  */
@@ -1334,7 +1334,7 @@ async function getSafety(address) {
   );
 
   const flagged = tokens.filter(
-    (token) => token.flags.length || (token.gt_score !== null && token.gt_score < 40),
+    (token) => token.flags.length || (token.trust_score !== null && token.trust_score < 40),
   );
 
   return {
@@ -1342,7 +1342,7 @@ async function getSafety(address) {
     flagged_count: flagged.length,
     flagged_addresses: flagged.map((token) => token.address),
     tokens,
-    note: 'Top holdings checked for unrenounced mint/freeze authority (excluding regulated stablecoins & verified RWAs where issuer authority is standard), honeypot status and GT score (< 40 flagged).',
+    note: 'Top holdings checked for unrenounced mint/freeze authority (excluding regulated stablecoins & verified RWAs where issuer authority is standard), honeypot status and trust score (< 40 flagged).',
   };
 }
 

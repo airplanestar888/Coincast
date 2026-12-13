@@ -26,7 +26,7 @@ server runs API-only.
 | `GET /api/pnl?address=<solana wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` |
 | `GET /api/safety?address=<solana wallet>` | `/onchain/networks/solana/tokens/{address}/info` for each top holding |
 | `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` (max 30) |
-| `GET /api/token/:address` | `/coins/solana/contract/{address}` + GeckoTerminal `/tokens/{address}/info` and `/pools` |
+| `GET /api/token/:address` | `/coins/solana/contract/{address}` + `/onchain/networks/solana/tokens/{address}` (`/info`, `/pools`) + Solana RPC fallback |
 | `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` |
 | `GET /api/rwas` | `/rwas/issuers/list` + `/rwas/issuers/{id}` |
 | `GET /api/volume` | `/coins/markets?category=solana-ecosystem&order=volume_desc` + `/coins/categories` |
@@ -41,14 +41,14 @@ server runs API-only.
 
 Fields that upstream may not have, and what we send instead:
 
-- `/api/token/:address` → `holders`: GeckoTerminal's `/tokens/{address}/info`
+- `/api/token/:address` → `holders`: CoinGecko's `/onchain/networks/solana/tokens/{address}/info`
   returns `holders.count` for most tokens, so it is usually a number. When the
-  token is not on GeckoTerminal at all it is `null` — hide the row, do not print
+  token has no holder count indexed it is `null` — hide the row, do not print
   "0" or "-".
 - `/api/nfts/:id` → `creator`: CoinGecko's NFT payload has no creator field, so it
   is always `null` today. Hide the row.
 - `/api/gems` → `age_hours`, `market_cap_usd`, `coingecko_coin_id`: `null` when
-  GeckoTerminal has no creation time / no market cap / the token is unlisted.
+  CoinGecko Onchain has no creation time / no market cap / the token is unlisted.
   `age_hours` is always present as a key (number or `null`), never `undefined`.
 - `/api/greed` → `score` and `label` come from CoinGecko's Fear & Greed Index
   (`/global`), with `sentiment` and a 7-day `history` from

@@ -575,8 +575,9 @@ function safetyBadgeList(safe, rwa = null) {
   if (isRegulated && (safe.mint_authority === true || safe.freeze_authority === true)) {
     out.push('<span class="flag f-rwa" title="Regulated stablecoins &amp; tokenized assets retain issuer mint/freeze compliance by design">' + svgIcon("shieldCheck", "sm") + "Issuer Managed</span>");
   }
-  if (safe.gt_score != null && safe.gt_score < 40) {
-    out.push('<span class="flag f-warn">' + svgIcon("shieldAlert", "sm") + "GT " + Math.round(safe.gt_score) + "</span>");
+  const trustScore = safe.trust_score ?? safe.gt_score;
+  if (trustScore != null && trustScore < 40) {
+    out.push('<span class="flag f-warn">' + svgIcon("shieldAlert", "sm") + "Trust " + Math.round(trustScore) + "</span>");
   }
   return out;
 }
@@ -2678,7 +2679,8 @@ function portfolioResultHtml(d, extra) {
     ? (safety.tokens || []).filter((t) => {
         const isReg = Boolean(t.is_regulated_issuer || rwaByAddr[t.address]);
         const activeFlags = isReg ? (t.flags || []).filter((f) => f === "honeypot") : (t.flags || []);
-        return activeFlags.length > 0 || (t.gt_score != null && t.gt_score < 40);
+        const ts = t.trust_score ?? t.gt_score;
+        return activeFlags.length > 0 || (ts != null && ts < 40);
       })
     : [];
   const hasRegulatedChecked = safety
@@ -2686,7 +2688,7 @@ function portfolioResultHtml(d, extra) {
     : false;
   const cleanSafetyMsg = hasRegulatedChecked
     ? "No rug-pull, honeypot, or low-trust flags in top holdings. Issuer mint/freeze controls on regulated stablecoins & RWAs are normal compliance."
-    : "No unrenounced mint/freeze flags, honeypots, or low GT scores found in top holdings.";
+    : "No unrenounced mint/freeze flags, honeypots, or low trust scores found in top holdings.";
   const safetyCard = hasSafety
     ? '<section class="card ' + (rwaCard ? "span-7" : "span-12") + '">' +
       '<div class="card-head"><h2>' + panelMarkHtml(flaggedTokens.length ? "shieldAlert" : "shieldCheck", flaggedTokens.length ? "amber" : "emerald") + 'Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + flaggedTokens.length + " flagged</span></div>" +
@@ -3169,7 +3171,7 @@ function statTile(label, value, iconName = "") {
     '<div class="stat-v">' + value + "</div></div>";
 }
 
-function gtScoreBadge(score) {
+function trustScoreBadge(score) {
   if (score == null) return "–";
   const s = Math.round(score);
   const cls = s >= 70 ? "f-ok" : s >= 40 ? "f-warn" : "f-bad";
@@ -3212,8 +3214,9 @@ function computeSafetyVerdict(d) {
   const severe = [];
   const cautions = [];
 
+  const trustScore = safe?.trust_score ?? safe?.gt_score;
   if (safe?.is_honeypot === true) severe.push("Token is flagged as a honeypot — selling may be restricted.");
-  if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low on-chain trust score (" + Math.round(safe.gt_score) + "/100).");
+  if (trustScore != null && trustScore < 40) severe.push("Low on-chain trust score (" + Math.round(trustScore) + "/100).");
   if (liq != null && liq < 5_000) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
   if (!isRegulated && safe?.freeze_authority === true) {
     severe.push("Wallet freeze authority is active — issuer can freeze token transfers.");
@@ -3222,8 +3225,8 @@ function computeSafetyVerdict(d) {
   if (!isRegulated && safe?.mint_authority === true) {
     cautions.push("Mint authority is active — new supply can still be minted by the issuer.");
   }
-  if (safe?.gt_score != null && safe.gt_score >= 40 && safe.gt_score < 70) {
-    cautions.push("Moderate trust score (" + Math.round(safe.gt_score) + "/100) — check liquidity depth and holder concentration.");
+  if (trustScore != null && trustScore >= 40 && trustScore < 70) {
+    cautions.push("Moderate trust score (" + Math.round(trustScore) + "/100) — check liquidity depth and holder concentration.");
   }
   if (!isRegulated && safe?.top_10_holders_pct != null && safe.top_10_holders_pct >= 40) {
     cautions.push("Top 10 wallets hold " + numID(safe.top_10_holders_pct, 1, 1) + "% of token supply.");
@@ -3803,7 +3806,7 @@ function tokenDetailHtml(d) {
       pressureBlock +
       (safe
         ? '<div class="dl-grid">' +
-            (safe.gt_score != null ? statTile("Trust score", gtScoreBadge(safe.gt_score)) : "") +
+            ((safe.trust_score ?? safe.gt_score) != null ? statTile("Trust score", trustScoreBadge(safe.trust_score ?? safe.gt_score)) : "") +
             statTile("New minting", authorityBadgeHtml(safe.mint_authority, "key", Boolean(safe.is_regulated_issuer || d.rwa))) +
             statTile("Wallet freeze", authorityBadgeHtml(safe.freeze_authority, "lock", Boolean(safe.is_regulated_issuer || d.rwa))) +
             statTile("Transfer / Sell", honeypotBadgeHtml(safe, d)) +

@@ -32,7 +32,7 @@ COINCAST/
 │   └── coingecko-logo.png
 ├── server/               # backend — Express proxy + Solana Actions + Jupiter
 │   ├── server.js         # routes, tiered per-IP rate limiters, cache wrapper, share routes
-│   ├── coingecko.js      # CoinGecko + GeckoTerminal calls, tri-state safety shaping, signals
+│   ├── coingecko.js      # CoinGecko Pro + Solana RPC calls, tri-state safety shaping, signals
 │   ├── solana_actions.js # Solana Actions v2.2 Blinks, safety verdict, Jupiter quote/tx/send
 │   ├── cache.js          # TTL cache with stale-if-error retention
 │   └── scripts/smoke.js  # live end-to-end verification suite (npm run smoke)
@@ -49,13 +49,13 @@ COINCAST/
 The frontend only calls same-origin endpoints. CoinGecko is never called directly from
 the browser.
 
-### CoinGecko & GeckoTerminal data routes
+### CoinGecko & Solana RPC data routes
 
 | Proxy endpoint | Upstream behind it | Notes |
 |---|---|---|
 | `GET /api/portfolio?address=<wallet>` | `/onchain/wallets/{address}/balances?networks=solana` | Fungible SPL + native SOL balances; merges duplicate token accounts. |
 | `GET /api/pnl?address=<wallet>` | `/onchain/wallets/{address}/pnl?networks=solana&per_page=300` | Realized (Closed) & unrealized (Open) PnL, read-only. |
-| `GET /api/safety?address=<wallet>` | `/onchain/networks/solana/tokens/{address}/info` per top holding | Tri-state (`true` / `false` / `null`) mint, freeze, honeypot & GT score. |
+| `GET /api/safety?address=<wallet>` | `/onchain/networks/solana/tokens/{address}/info` per top holding | Tri-state (`true` / `false` / `null`) mint, freeze, honeypot & trust score. |
 | `GET /api/tokens/multi?addresses=<csv>` | `/onchain/networks/solana/tokens/multi/{addresses}` | Batch logos/prices/decimals (max 30 per batch), cached 60s by normalized set. |
 | `GET /api/token/:address` | `/coins/solana/contract/{address}` + Onchain `/tokens/{address}` (`/info`, `/pools`) | Contract overview, pool liquidity, 24h buys/sells & tri-state safety audit. |
 | `GET /api/token/:address/chart` | `/onchain/networks/solana/tokens/{address}/ohlcv/hour` | 4h OHLC bars (~7 days). |

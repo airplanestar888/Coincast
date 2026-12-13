@@ -154,7 +154,7 @@ async function hit(label, path, check, expectedStatus = 200) {
   }));
 
   // Token yang sudah terdaftar di CoinGecko (BONK) dan satu token dari kartu
-  // gems (sering belum terdaftar, jadi jalur GeckoTerminal yang diuji).
+  // gems (sering belum terdaftar, jadi jalur on-chain CoinGecko yang diuji).
   const unlisted = lastGems?.[0]?.base_token_address;
   results.push(await hit('token (listed)', `/api/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`, (b) => {
     const missing = ['address', 'name', 'symbol', 'logo', 'links', 'price_usd', 'fdv_usd', 'market_cap_usd', 'volume_24h_usd', 'pool_created_at', 'age_hours', 'holders']

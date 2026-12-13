@@ -22,7 +22,7 @@ which Solana NFT collections are heating up.
   **Solflare**, **Backpack**, or **OKX Wallet** (extension + mobile deep links)
   or paste any Solana address (`#<address>` / `/share/wallet/<address>`) to
   view SPL balances, allocation breakdown, PnL, tokenized RWA holdings, dust
-  filtering, and on-chain safety flags (`GT Score`, mint/freeze authority,
+  filtering, and on-chain safety flags (`Trust Score`, mint/freeze authority,
   honeypot).
 - **Live volume & Global Market scope (`Solana Spotlight ↔ All Market`)** — 24h
   trading volume for the Solana ecosystem, native volume (stablecoins excluded)
@@ -108,7 +108,7 @@ keys target `api.coingecko.com` and are not supported by this proxy as-is.
 - All market data is Solana-scoped: the `solana-ecosystem` category, Solana
   on-chain pools, Solana NFT collections, and Solana RWA contract lookups.
 - Wallet Radar reads on-chain SPL token balances, PnL, and token authority
-  metadata (`mint_authority`, `freeze_authority`, holders, GT score) for any
+  metadata (`mint_authority`, `freeze_authority`, holders, trust score) for any
   pasted Solana address, URL `#<address>`, or optional read-only Phantom
   public-key connect.
 - **Solana Actions & Blinks (`actions.json` + `/api/actions/token/:address`)** —
@@ -172,7 +172,7 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
   close-to-close change). They are labelled as signals, never as forecasts.
 - Weather moods (`Clear skies`, `Partly cloudy`, `Stormy weather`), safety
   verdicts (`Clear Forecast`, `Proceed with Caution`, `Storm Warning`,
-  `Insufficient Data`), and flags (`GT < 40`, mint/freeze authority, honeypot)
+  `Insufficient Data`), and flags (`Trust < 40`, mint/freeze authority, honeypot)
   are CoinCast computations over tri-state (`true` / `false` / `null`) CoinGecko
   data — missing safety or liquidity data is never treated as safe or `$0`, and
   nothing shown is financial advice.
@@ -181,12 +181,11 @@ The `.env` file lives at the repo root; `server/.env` can override it locally.
 - `/api/volume` reports both `total_volume_24h_usd` (matches CoinGecko's
   `solana-ecosystem` category, which includes USDT/USDC/LINK) and
   `native_volume_24h_usd` (stablecoins excluded).
-- Data: CoinGecko API & GeckoTerminal. Attribution is shown in the UI.
+- Data: CoinGecko API. Attribution is shown in the UI.
 
 ## Attribution
 
-Price and market data provided by [CoinGecko](https://www.coingecko.com).
-On-chain data provided by [GeckoTerminal](https://www.geckoterminal.com).
+Price, market, and on-chain data provided by [CoinGecko](https://www.coingecko.com).
 
 ## License
 
