@@ -865,34 +865,82 @@ canvas.lg-canvas,
   display: block;
 }
 .card-wm-sol svg {
-  width: 166px;
-  height: 166px;
-  right: -8px;
-  top: 18px;
+  width: 156px;
+  height: 156px;
+  right: 24px;
+  top: 28px;
   transform: rotate(-10deg);
-  opacity: 0.24;
-  filter: saturate(1.1);
-  -webkit-mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0.92) 46%, #000 100%);
-  mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0.92) 46%, #000 100%);
+  opacity: 0.44;
+  filter: saturate(1.45) brightness(1.12);
+  -webkit-mask-image: radial-gradient(circle at 52% 50%, rgba(0, 0, 0, 0.95) 28%, rgba(0, 0, 0, 0.48) 68%, transparent 98%);
+  mask-image: radial-gradient(circle at 52% 50%, rgba(0, 0, 0, 0.95) 28%, rgba(0, 0, 0, 0.48) 68%, transparent 98%);
+}
+.bento > .span-12.card-solana {
+  background:
+    radial-gradient(52% 130% at 80% 50%, rgba(20, 241, 149, 0.14) 0%, rgba(153, 69, 255, 0.10) 42%, #000000 76%),
+    #000000;
+}
+.bento > .span-12.card-solana .card-wm-sol svg {
+  width: 184px;
+  height: 184px;
+  right: 13%;
+  top: 50%;
+  transform: translateY(-50%) rotate(-10deg);
+  opacity: 0.48;
+  filter: saturate(1.5) brightness(1.15);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.96) 26%, rgba(0, 0, 0, 0.48) 66%, transparent 98%);
+  mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.96) 26%, rgba(0, 0, 0, 0.48) 66%, transparent 98%);
 }
 .card-wm-cg img {
   position: absolute;
   display: block;
-  width: 112px;
-  height: 112px;
-  right: -14px;
-  top: -14px;
+  width: 122px;
+  height: 122px;
+  right: 11%;
+  top: 16%;
   bottom: auto;
   border-radius: 50%;
   transform: rotate(-6deg);
-  opacity: 0.24;
-  filter: saturate(1.05);
-  -webkit-mask-image: radial-gradient(circle at 72% 28%, rgba(0, 0, 0, 0.9) 24%, rgba(0, 0, 0, 0.35) 68%, transparent 100%);
-  mask-image: radial-gradient(circle at 72% 28%, rgba(0, 0, 0, 0.9) 24%, rgba(0, 0, 0, 0.35) 68%, transparent 100%);
+  opacity: 0.30;
+  filter: saturate(1.3) brightness(1.06);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.95) 26%, rgba(0, 0, 0, 0.45) 60%, transparent 90%);
+  mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.95) 26%, rgba(0, 0, 0, 0.45) 60%, transparent 90%);
 }
-@media (max-width: 520px) {
-  .card-wm-sol svg { width: 132px; height: 132px; right: -8px; top: 16px; }
-  .card-wm-cg img { width: 92px; height: 92px; right: -14px; top: -14px; opacity: 0.18; }
+.bento > .span-12.card-hero.card-coingecko {
+  background:
+    radial-gradient(50% 130% at 80% 50%, rgba(141, 198, 63, 0.16) 0%, rgba(74, 222, 128, 0.06) 44%, #000000 76%),
+    #000000;
+}
+.bento > .span-12.card-hero.card-coingecko .card-wm-cg img {
+  width: 168px;
+  height: 168px;
+  right: 13%;
+  top: 50%;
+  transform: translateY(-50%) rotate(-6deg);
+  opacity: 0.48;
+  filter: saturate(1.38) brightness(1.08);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.96) 28%, rgba(0, 0, 0, 0.48) 60%, transparent 88%);
+  mask-image: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.96) 28%, rgba(0, 0, 0, 0.48) 60%, transparent 88%);
+}
+@media (max-width: 560px) {
+  .card-wm-sol svg,
+  .bento > .span-12.card-solana .card-wm-sol svg {
+    width: 126px;
+    height: 126px;
+    right: 14px;
+    top: 28px;
+    transform: rotate(-10deg);
+    opacity: 0.46;
+  }
+  .card-wm-cg img,
+  .bento > .span-12.card-hero.card-coingecko .card-wm-cg img {
+    width: 108px;
+    height: 108px;
+    right: 14px;
+    top: 40px;
+    transform: rotate(-6deg);
+    opacity: 0.46;
+  }
 }
 
 /* Panel Header Icons & High-Contrast Brand Logos (Solana + CoinGecko) */
@@ -4640,10 +4688,8 @@ input.wallet:focus {
 .mq-thumb-box {
   position: relative;
   width: 100%;
-  height: 46px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  height: 54px;
+  display: block;
   overflow: hidden;
   background: #080808;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
@@ -4672,12 +4718,12 @@ input.wallet:focus {
 .mq-thumb-box img.mq-pfp-main {
   position: relative;
   z-index: 1;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
   object-fit: cover;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.72);
+  border: none;
+  box-shadow: none;
   display: block;
 }
 
@@ -4811,12 +4857,38 @@ input.wallet:focus {
     -webkit-backdrop-filter: none !important;
   }
 
+  .desk-sidebar .desk-brand {
+    gap: 12px;
+    padding: 4px 4px 8px;
+  }
+
+  .desk-sidebar .brand-mark {
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+    background: #060606;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: none;
+  }
+
+  .desk-sidebar .brand-mark svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .desk-sidebar .brand-name {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
   .desk-sidebar .brand-sub {
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: 11.5px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: #ff5500;
+    margin-top: 2px;
   }
 
   .desk-sidebar .side-pill {
@@ -4915,35 +4987,20 @@ input.wallet:focus {
   }
 
   .topbar {
-    position: sticky !important;
-    top: 0 !important;
+    position: relative !important;
     display: flex !important;
     align-items: center !important;
-    justify-content: space-between !important;
+    justify-content: flex-end !important;
     gap: 16px !important;
-    padding: 0 0 14px !important;
-    margin-bottom: 16px !important;
-    background: rgba(0, 0, 0, 0.90) !important;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
-    backdrop-filter: blur(12px) !important;
+    padding: 0 0 8px !important;
+    margin-bottom: 8px !important;
+    background: transparent !important;
+    border-bottom: none !important;
+    backdrop-filter: none !important;
   }
 
   .topbar .brand {
     display: none !important;
-  }
-
-  .desk-search-wrap {
-    width: min(400px, 100%) !important;
-    flex: 1;
-  }
-
-  .desk-search {
-    width: 100% !important;
-    height: 36px !important;
-    border-radius: 999px !important;
-    background: #0a0a0a !important;
-    border: 1px solid rgba(255, 255, 255, 0.22) !important;
-    box-shadow: none !important;
   }
 
   #topbar-wallet-btn {
@@ -4958,8 +5015,8 @@ input.wallet:focus {
   }
   .mq-tile-pfp { width: 82px; }
   .mq-tile-nft { width: 90px; }
-  .mq-thumb-box { height: 42px; }
-  .mq-thumb-box img.mq-pfp-main { width: 28px; height: 28px; }
+  .mq-thumb-box { height: 48px; }
+  .mq-thumb-box img.mq-pfp-main { width: 100%; height: 100%; }
   .mq-nft-cover { height: 48px; }
 }
 
@@ -5027,4 +5084,84 @@ input.wallet:focus {
     flex: 0 1 56%;
     justify-content: flex-end;
   }
+}
+
+/* Token Scanner & Search — Smooth #FF5500 Horizon-to-Black Gradient */
+#token-scan-card.card-coingecko {
+  background:
+    radial-gradient(90% 180px at 50% 0%, rgba(255, 130, 56, 0.24) 0%, transparent 75%),
+    linear-gradient(180deg, #ff5500 0px, #df4900 95px, #6e2200 168px, #190700 218px, #000000 268px, #000000 100%) !important;
+  border-color: rgba(255, 85, 0, 0.56);
+  color: #ffffff;
+}
+
+#token-scan-card.card-coingecko:hover {
+  border-color: #ff5500 !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.72), 0 12px 32px rgba(255, 85, 0, 0.18) !important;
+}
+
+#token-scan-card h2,
+#token-scan-card .watch-title {
+  color: #ffffff;
+}
+
+#token-scan-card .cg-mark {
+  background: #060606;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+#token-scan-card .head-badge {
+  background: #060606;
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+#token-scan-card .desc,
+#token-scan-card .preset-label {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+#token-scan-card .watch-empty-box .fine {
+  color: #a1a1aa;
+}
+
+#token-scan-card .cmdbar {
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
+#token-scan-card .cmdbar:focus-within {
+  border-color: #ffffff !important;
+}
+
+#token-scan-card .qchip:hover {
+  background: #141414;
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+#token-scan-card .watch-head {
+  border-top-color: rgba(255, 255, 255, 0.18);
+}
+
+#token-scan-card .btn.ghost {
+  background: #060606;
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+#token-scan-card .btn.ghost:hover {
+  background: #141414;
+  border-color: #ff5500;
+}
+
+#token-scan-card .btn.ghost.is-active {
+  background: #ff5500;
+  border-color: #ff5500;
+  color: #ffffff;
+}
+
+#token-scan-card #watchlist-box .rows {
+  margin-top: 4px;
+  background: transparent;
+  border: none;
 }

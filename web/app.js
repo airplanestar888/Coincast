@@ -1434,7 +1434,6 @@ function safetyScannerCardHtml() {
   const watched = getWatchlist();
   return (
     '<section id="token-scan-card" class="card card-coingecko span-12">' +
-      cgWatermarkHtml() +
       '<div class="card-head"><h2>' + cgMarkHtml("search") + 'Token Scanner &amp; Search</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Pre-Buy Safety</span></div>" +
       '<p class="desc">Search any coin symbol (SOL, BONK, BTC) or paste a Solana contract / wallet address to inspect safety, liquidity &amp; 7-day chart.</p>' +
       '<form id="token-scan-form" autocomplete="off" role="search">' +
@@ -3210,7 +3209,7 @@ function computeSafetyVerdict(d) {
   const cautions = [];
 
   if (safe?.is_honeypot === true) severe.push("Token is flagged as a honeypot — selling may be restricted.");
-  if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low GeckoTerminal trust score (" + Math.round(safe.gt_score) + "/100).");
+  if (safe?.gt_score != null && safe.gt_score < 40) severe.push("Low on-chain trust score (" + Math.round(safe.gt_score) + "/100).");
   if (liq != null && liq < 5_000) severe.push("Extremely low pool liquidity (" + fmtUsd(liq) + ").");
   if (!isRegulated && safe?.freeze_authority === true) {
     severe.push("Wallet freeze authority is active — issuer can freeze token transfers.");
@@ -3882,7 +3881,6 @@ function tokenDetailHtml(d) {
         '<button type="button" class="dl-link" data-copy-addr="' + esc(d.address) + '">' + svgIcon("copy", "sm") + "Copy Mint</button>" +
         linkBtn(jupUrl, "swap", "Jupiter") +
         linkBtn(links.solscan, "external", "Solscan") +
-        linkBtn(links.geckoterminal, "external", "GeckoTerminal") +
         linkBtn(links.coingecko, "external", "CoinGecko") +
         linkBtn(links.website, "globe", "Website") +
         linkBtn(links.twitter, "xLogo", "X") +

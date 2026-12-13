@@ -14,10 +14,8 @@
  */
 
 const BASE_URL = 'https://pro-api.coingecko.com/api/v3';
-// GeckoTerminal's public API needs no key. It is the only source here for pool
-// creation time and holder counts, and the fallback for tokens CoinGecko has
-// not listed yet (most fresh Solana pools).
-const GT_BASE_URL = 'https://api.geckoterminal.com/api/v2';
+const SOLANA_RPC_URL = String(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com').trim();
+const SOLANA_RPC_TIMEOUT_MS = 4_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const RETRY_DELAY_MS = 600;
 
@@ -160,26 +158,28 @@ async function cgGet(path, params = {}, attempt = 0) {
   return response.json();
 }
 
-/** GeckoTerminal GET. Public data, no key — callers decide whether to tolerate failure. */
-async function gtGet(path) {
-  let response;
-  try {
-    response = await fetch(GT_BASE_URL + path, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (cause) {
-    throw new UpstreamError(`GeckoTerminal request failed (${path}): ${cause.name}`, 504);
-  }
-
-  if (!response.ok) {
-    throw new UpstreamError(
-      `GeckoTerminal ${response.status} on ${path}`,
-      response.status === 404 ? 404 : 502,
-    );
-  }
-
-  return response.json();
+/** Direct Solana JSON-RPC mint query used only when CoinGecko lacks authority fields. */
+async function rpcSolanaMintInfo(address) {
+  if (!address || address === NATIVE_SOL_SYSTEM) return null;
+  const response = await fetch(SOLANA_RPC_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getAccountInfo',
+      params: [address, { encoding: 'jsonParsed' }],
+    }),
+    signal: AbortSignal.timeout(SOLANA_RPC_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const payload = await response.json();
+  const parsed = payload?.result?.value?.data?.parsed;
+  if (!parsed || parsed.type !== 'mint' || !parsed.info) return null;
+  return {
+    mint_authority: Boolean(parsed.info.mintAuthority),
+    freeze_authority: Boolean(parsed.info.freezeAuthority),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -296,10 +296,6 @@ const tokenOhlcvHour = (address, { aggregate = 4, limit = 42 } = {}) =>
 
 const rwaIssuers = () => cgGet('/rwas/issuers/list');
 const rwaIssuer = (id) => cgGet(`/rwas/issuers/${encodeURIComponent(id)}`);
-
-const gtTokenInfo = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/info`);
-
-const gtTokenPools = (address) => gtGet(`/networks/solana/tokens/${encodeURIComponent(address)}/pools?page=1&include=dex`);
 
 /* ------------------------------------------------------------------ */
 /* Shared shaping helpers                                              */
@@ -1080,10 +1076,8 @@ function resolveMintAddress(address) {
 }
 
 /**
- * Full CoinGecko contract metadata + the market numbers GeckoTerminal has for
- * the token. Tokens that are not listed on CoinGecko yet (most fresh pools)
- * fall back to GeckoTerminal instead of failing: `web/` opens this endpoint
- * straight from a gems card.
+ * Full CoinGecko Pro contract & on-chain pool metadata, enriched directly via
+ * Solana JSON-RPC mint authorities whenever CoinGecko lacks authority fields.
  */
 async function getToken(address) {
   const lookupAddr = resolveMintAddress(address);
@@ -1097,8 +1091,7 @@ async function getToken(address) {
     onchainTokenPools(lookupAddr).catch(() => null),
   ]);
 
-  // Fall back to public GeckoTerminal only when CoinGecko Pro returns no pools.
-  const pools = cgPools?.data?.length ? cgPools : await gtTokenPools(lookupAddr).catch(() => null);
+  const pools = cgPools;
   const poolRows = Array.isArray(pools?.data) ? pools.data : [];
   if (!contract && !cgToken?.data && !cgInfo?.data && !poolRows.length) {
     throw new UpstreamError(`Token ${address} not found`, 404);
@@ -1123,7 +1116,7 @@ async function getToken(address) {
   const twitterHandle = contract?.links?.twitter_screen_name || cgAttrs?.twitter_handle || null;
   const homepage = contract?.links?.homepage?.find((url) => typeof url === 'string' && url);
   const resolvedAddress = contract?.platforms?.solana ?? cgTokenAttrs?.address ?? cgAttrs?.address ?? baseAttrs?.address ?? lookupAddr;
-  let resolvedLogo = validImageUrl(
+  const resolvedLogo = validImageUrl(
     contract?.image?.large,
     contract?.image?.small,
     cgTokenAttrs?.image_url,
@@ -1131,11 +1124,18 @@ async function getToken(address) {
     cgAttrs?.image_url,
     baseAttrs?.image_url,
   );
-  if (!resolvedLogo) {
-    const gtInfo = await gtTokenInfo(lookupAddr).catch(() => null);
-    const gtAttrs = gtInfo?.data?.attributes ?? null;
-    resolvedLogo = validImageUrl(gtAttrs?.image?.large, gtAttrs?.image_url);
-  }
+
+  const needsRpcAuthorities =
+    !cgAttrs ||
+    (parseTriFlag(cgAttrs.mint_authority) === null && parseTriFlag(cgAttrs.freeze_authority) === null);
+  const rpcMint = needsRpcAuthorities ? await rpcSolanaMintInfo(resolvedAddress).catch(() => null) : null;
+  const safetyAttrs = cgAttrs || rpcMint
+    ? {
+        ...(cgAttrs || {}),
+        mint_authority: cgAttrs?.mint_authority ?? rpcMint?.mint_authority ?? null,
+        freeze_authority: cgAttrs?.freeze_authority ?? rpcMint?.freeze_authority ?? null,
+      }
+    : null;
 
   return {
     address: resolvedAddress,
@@ -1153,7 +1153,6 @@ async function getToken(address) {
       website: homepage ?? cgAttrs?.websites?.[0] ?? baseAttrs?.websites?.[0] ?? null,
       twitter: twitterHandle ? `https://x.com/${twitterHandle}` : null,
       solscan: `https://solscan.io/token/${resolvedAddress}`,
-      geckoterminal: `https://www.geckoterminal.com/solana/tokens/${resolvedAddress}`,
       coingecko: contract?.id ? `https://www.coingecko.com/en/coins/${contract.id}` : null,
     },
     price_usd: num(market?.current_price?.usd) ?? num(cgTokenAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd),
@@ -1169,7 +1168,7 @@ async function getToken(address) {
     age_hours: hoursSince(poolCreatedAt),
     holders: num(cgAttrs?.holders?.count),
     rwa: cachedRwaMap?.[resolvedAddress] ?? null,
-    safety: cgAttrs ? shapeTokenSafety(cgAttrs, resolvedAddress) : null,
+    safety: safetyAttrs ? shapeTokenSafety(safetyAttrs, resolvedAddress) : null,
   };
 }
 
