@@ -2054,7 +2054,7 @@ function solanaMarqueeShowcaseHtml(g, n, v) {
   const solNftGems = fillMarqueeList(sortNftsByChange(n?.collections, 14), 16);
   return marqueeShowcaseWrapHtml("marquee-showcase", "Live Solana Visual Feed", [
     gemTiles.length ? marqueeStripHtml("Solana Gems →", "right", gemTiles.map((t) => mqTokenTile(t, false)).join("")) : "",
-    solNftGems.length ? marqueeStripHtml("Solana NFT Gems ←", "left", solNftGems.map((c) => mqNftTile(c, false)).join("")) : "",
+    solNftGems.length ? marqueeStripHtml("Trending Solana NFTs ←", "left", solNftGems.map((c) => mqNftTile(c, false)).join("")) : "",
   ]);
 }
 
@@ -2892,6 +2892,8 @@ function normalizeSignal(s) {
     pool_address: s.pool_address ?? null,
     age_hours: s.age_hours ?? null,
     tagText: sig.label ?? "signal",
+    score: sig.score ?? null,
+    direction: sig.direction ?? null,
     strength: confidence === "high" ? "strong" : confidence === "medium" ? "medium" : "weak",
     summary: s.description || (sig.label ? "Signal: " + sig.label : ""),
     price_usd: s.price_usd ?? null,
@@ -3093,7 +3095,9 @@ async function loadAlertsView() {
     return;
   }
 
-  const sigs = t.signals.map(normalizeSignal).sort((a, b) => (SIG_RANK[b.strength] || 0) - (SIG_RANK[a.strength] || 0));
+  const sigs = t.signals
+    .map(normalizeSignal)
+    .sort((a, b) => ((b.score ?? -999) - (a.score ?? -999)) || ((SIG_RANK[b.strength] || 0) - (SIG_RANK[a.strength] || 0)));
   const syms = chartSymbols(t);
   if (!syms.includes(state.chartSymbol)) state.chartSymbol = syms[0];
 
@@ -3113,7 +3117,7 @@ async function loadAlertsView() {
       '<p class="desc">Each signal combines 24h DEX pool momentum (56%) with 30-minute OHLC candle structure (44%), never future predictions:</p>' +
       '<ul class="sig-types">' +
         '<li><span class="tag t-up">' + svgIcon("arrowUp", "sm") + 'Upward momentum</span> sustained positive 24h move &amp; rising OHLC closes</li>' +
-        '<li><span class="tag">' + svgIcon("activity", "sm") + 'Flat</span> range-bound consolidation (&minus;5 to +5 score)</li>' +
+        '<li><span class="tag">' + svgIcon("activity", "sm") + 'Flat / Mixed</span> range-bound or diverging between 24h pool &amp; OHLC</li>' +
         '<li><span class="tag t-down">' + svgIcon("arrowDown", "sm") + 'Downward momentum</span> negative 24h move &amp; declining OHLC structure</li>' +
         '<li><span class="strength"><i class="on"></i><i class="on"></i><i class="on"></i> Strong</span> 24h volume turnover vs. pool liquidity depth</li>' +
       "</ul>" +

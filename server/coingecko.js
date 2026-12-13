@@ -1589,6 +1589,8 @@ const GEM_MAX_RESULTS = 30;
 const GEM_MIN_LIQUIDITY_USD = 12_000;
 const GEM_MIN_VOLUME_USD = 5_000;
 const GEM_MAX_ABS_CHANGE_PCT = 2_500;
+const GEM_MAX_DROP_PCT = -45;
+const GEM_FALLBACK_MAX_DROP_PCT = -55;
 
 // Established non-Solana L1s, major blue-chips & stablecoins frequently impersonated by fake <48h SPL mints.
 const IMPERSONATED_MAJOR_TOKENS = new Set([
@@ -1614,15 +1616,20 @@ function isImpersonatorOrLegacyPool(pool, establishedCoinIds) {
   return false;
 }
 
-function passesOrganicGemChecks(pool, establishedCoinIds, { minFdv = GEM_MIN_FDV_USD, minTxns = 60 } = {}) {
+function passesOrganicGemChecks(
+  pool,
+  establishedCoinIds,
+  { minFdv = GEM_MIN_FDV_USD, minTxns = 60, minChangePct = GEM_MAX_DROP_PCT, minBuyRatio = 0.42 } = {},
+) {
   if (!Number.isFinite(pool.fdv_usd) || pool.fdv_usd < minFdv) return false;
   if (pool.age_hours === null || !Number.isFinite(pool.age_hours) || pool.age_hours > GEM_WINDOW_HOURS) return false;
   if ((pool.volume_24h_usd ?? 0) < GEM_MIN_VOLUME_USD) return false;
   if ((pool.reserve_in_usd ?? 0) < GEM_MIN_LIQUIDITY_USD) return false;
   if (isImpersonatorOrLegacyPool(pool, establishedCoinIds)) return false;
 
-  // Reject pool-initialization math glitches (+13,858,731% from 1e-12 seed price).
+  // Reject pool-initialization math glitches (+13,858,731%) and heavy >45-55% bleed/dump pools.
   if (pool.change_24h_pct !== null && Math.abs(pool.change_24h_pct) > GEM_MAX_ABS_CHANGE_PCT) return false;
+  if (pool.change_24h_pct !== null && pool.change_24h_pct < minChangePct) return false;
 
   // Reject single-sided CLMM fake reserves (scammers park 90-100% of supply in one CLMM tick to spoof $80M-$1.8B liquidity)
   // as well as ultra-thin fake FDVs (<0.35% of FDV backed by pool reserve).
@@ -1630,17 +1637,31 @@ function passesOrganicGemChecks(pool, establishedCoinIds, { minFdv = GEM_MIN_FDV
   if (liqToFdv > 0.68 || liqToFdv < 0.0035) return false;
   if (!pool.coingecko_coin_id && pool.reserve_in_usd > 15_000_000) return false;
 
-  // Require organic two-way retail trading (blocks 0-sell honeypots & 30-trade $4M wash-trading bots).
+  // Require organic two-way retail trading (blocks 0-sell honeypots, heavy one-way sell-offs, & wash-trading bots).
   const buys = pool.buys_24h ?? 0;
   const sells = pool.sells_24h ?? 0;
   const totalTxns = buys + sells;
   if (totalTxns < minTxns || buys < Math.max(12, Math.floor(minTxns * 0.25)) || sells < Math.max(8, Math.floor(minTxns * 0.15))) {
     return false;
   }
+  if (buys / totalTxns < minBuyRatio) return false;
   const avgTradeUsd = pool.volume_24h_usd / Math.max(1, totalTxns);
   if (avgTradeUsd > 15_000) return false;
 
   return true;
+}
+
+function gemQualityScore(pool) {
+  const vol = Math.max(0, pool.volume_24h_usd ?? 0);
+  const liq = Math.max(0, pool.reserve_in_usd ?? 0);
+  const buys = pool.buys_24h ?? 0;
+  const sells = pool.sells_24h ?? 0;
+  const total = buys + sells;
+  const buyRatio = total > 0 ? buys / total : 0.5;
+  const chg = pool.change_24h_pct ?? 0;
+  const momentumMult = chg >= 0 ? 1 + Math.min(chg, 300) / 400 : Math.max(0.25, 1 + chg / 80);
+  const buyMult = 0.65 + buyRatio * 0.7;
+  return (Math.log10(vol + 1) * 0.55 + Math.log10(liq + 1) * 0.45) * momentumMult * buyMult;
 }
 
 async function getGems() {
@@ -1691,7 +1712,12 @@ async function getGems() {
     const relaxed = allSummaries.filter(
       (p) =>
         !strictAddrs.has(p.pool_address) &&
-        passesOrganicGemChecks(p, establishedCoinIds, { minFdv: GEM_FALLBACK_FDV_USD, minTxns: 35 }),
+        passesOrganicGemChecks(p, establishedCoinIds, {
+          minFdv: GEM_FALLBACK_FDV_USD,
+          minTxns: 35,
+          minChangePct: GEM_FALLBACK_MAX_DROP_PCT,
+          minBuyRatio: 0.35,
+        }),
     );
     filtered = [...filtered, ...relaxed];
   }
@@ -1719,7 +1745,7 @@ async function getGems() {
         thin_liquidity: liquidityToVolume !== null && liquidityToVolume < 1,
       };
     })
-    .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+    .sort((a, b) => gemQualityScore(b) - gemQualityScore(a))
     .slice(0, GEM_MAX_RESULTS);
 
   return {
@@ -1830,41 +1856,53 @@ async function getGlobalNfts() {
 /* GET /api/trends                                                     */
 /* ------------------------------------------------------------------ */
 
-const OHLC_LOOKUPS = 5;
+const OHLC_LOOKUPS = 10;
 
 /**
  * Trend signal, computed from observations only:
- *   momentum   — the base token's 24h change on its pool (45%)
- *   structure  — close-to-close change across the 30m candles (35%)
- *   activity   — 24h volume relative to pool liquidity (20%, magnitude only)
+ *   momentum   — the base token's 24h change on its pool (56%)
+ *   structure  — close-to-close change across the 30m candles (44%)
+ *   activity   — 24h volume relative to pool liquidity (strength only)
  * A score of 0 means "no directional edge observed". It is a description of
  * the last 24 hours, never a price prediction, and every component is returned
  * with the number so the UI can show its work.
  */
 function buildSignal({ change24h, ohlcChangePct, volume24h, reserve }) {
   const momentum = clamp((change24h ?? 0) / 50, -1, 1) * 100;
-  const structure = clamp((ohlcChangePct ?? 0) / 5, -1, 1) * 100;
-  const turnover = reserve && reserve > 0 ? clamp((volume24h ?? 0) / reserve / 8, 0, 1) * 100 : 0;
+  const structure = ohlcChangePct === null || ohlcChangePct === undefined
+    ? momentum
+    : clamp(ohlcChangePct / 25, -1, 1) * 100;
   const directional = round(momentum * 0.56 + structure * 0.44, 1);
 
-  // Label sengaja memakai kata "momentum", bukan "naik/turun": skor ini
-  // merangkum 24 jam yang SUDAH lewat, dan juri tidak boleh salah baca sebagai
-  // ramalan harga.
-  let label;
-  if (directional >= 45) label = 'Strong upward momentum';
-  else if (directional >= 20) label = 'Upward momentum';
-  else if (directional >= 5) label = 'Slight upward momentum';
-  else if (directional > -5) label = 'Flat';
-  else if (directional > -20) label = 'Slight downward momentum';
-  else if (directional > -45) label = 'Downward momentum';
-  else label = 'Strong downward momentum';
+  const mixedDivergence =
+    change24h !== null &&
+    ohlcChangePct !== null &&
+    ((change24h >= 3 && directional <= -5) || (change24h <= -3 && directional >= 5));
 
-  const direction = directional >= 5 ? 'up' : directional <= -5 ? 'down' : 'flat';
+  // Label sengaja memakai kata "momentum", bukan "naik/turun": skor ini
+  // merangkum 24 jam yang SUDAH lewat, dan tidak dibaca sebagai ramalan harga.
+  let label;
+  let direction;
+  if (mixedDivergence) {
+    label = 'Mixed momentum';
+    direction = 'flat';
+  } else {
+    if (directional >= 45) label = 'Strong upward momentum';
+    else if (directional >= 20) label = 'Upward momentum';
+    else if (directional >= 5) label = 'Slight upward momentum';
+    else if (directional > -5) label = 'Flat';
+    else if (directional > -20) label = 'Slight downward momentum';
+    else if (directional > -45) label = 'Downward momentum';
+    else label = 'Strong downward momentum';
+    direction = directional >= 5 ? 'up' : directional <= -5 ? 'down' : 'flat';
+  }
+
+  const turnover = reserve && reserve > 0 ? clamp((volume24h ?? 0) / reserve / 8, 0, 1) * 100 : 0;
 
   return {
     label,
     direction,
-    score: directional,
+    score: mixedDivergence ? round(momentum * 0.25, 1) : directional,
     activity_pct: round(turnover, 1),
     confidence: turnover >= 60 ? 'high' : turnover >= 20 ? 'medium' : 'low',
     basis: {
@@ -1910,11 +1948,26 @@ async function getTrends() {
 
   const pools = trending.data.map((pool) => poolSummary(pool, included));
 
-  const lookupIds = [...new Set(
-    pools
-      .filter((pool) => pool.coingecko_coin_id && (pool.volume_24h_usd ?? 0) > 0)
-      .map((pool) => pool.coingecko_coin_id),
-  )].slice(0, OHLC_LOOKUPS);
+  const signalCandidates = pools.filter(
+    (pool) =>
+      pool.coingecko_coin_id &&
+      (pool.volume_24h_usd ?? 0) >= 5_000 &&
+      (pool.reserve_in_usd ?? 0) >= 12_000 &&
+      (pool.fdv_usd ?? 0) >= 100_000 &&
+      (pool.change_24h_pct === null || pool.change_24h_pct >= -45),
+  );
+  const effectiveCandidates =
+    signalCandidates.length >= 4
+      ? signalCandidates
+      : pools.filter(
+          (pool) =>
+            pool.coingecko_coin_id &&
+            (pool.volume_24h_usd ?? 0) > 0 &&
+            (pool.reserve_in_usd ?? 0) >= 5_000 &&
+            (pool.change_24h_pct === null || pool.change_24h_pct >= -55),
+        );
+
+  const lookupIds = [...new Set(effectiveCandidates.map((pool) => pool.coingecko_coin_id))].slice(0, OHLC_LOOKUPS);
 
   const candleResults = await Promise.all(
     lookupIds.map((id) => coinOhlc(id, 1).catch(() => null)),
@@ -1922,8 +1975,8 @@ async function getTrends() {
   const candlesById = new Map(lookupIds.map((id, index) => [id, candleResults[index]]));
 
   const signals = dedupeBy(
-    pools
-      .filter((pool) => pool.coingecko_coin_id && candlesById.get(pool.coingecko_coin_id) && (pool.reserve_in_usd ?? 0) >= 5_000)
+    effectiveCandidates
+      .filter((pool) => candlesById.get(pool.coingecko_coin_id))
       .map((pool) => {
         const candles = candlesById.get(pool.coingecko_coin_id);
         const change = ohlcChange(candles);
