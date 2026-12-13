@@ -220,8 +220,8 @@ async function copyText(text, okMsg = "Copied to clipboard") {
   }
 }
 
-const DEFAULT_FAVICON_HREF = "/icon.svg?v=3";
-const DEFAULT_TOUCH_ICON_HREF = "/icon-512.png?v=3";
+const DEFAULT_FAVICON_HREF = "/icon.svg?v=4";
+const DEFAULT_TOUCH_ICON_HREF = "/icon-512.png?v=4";
 
 function ensureBrowserFaviconMonochrome() {
   const fav = document.getElementById("app-favicon");
@@ -639,7 +639,7 @@ function holdingRow(h, ctx) {
     : avatarHtml(img, sym);
 
   const rowTitleHtml = h.is_spoof_symbol
-    ? '<div class="t1" style="color:#fda4af">Fake &ldquo;' + esc(sym) + '&rdquo; Clone <span class="t1-sub">Spoof Mint</span></div>'
+    ? '<div class="t1" style="color:var(--red-deep)">Fake &ldquo;' + esc(sym) + '&rdquo; Clone <span class="t1-sub">Spoof Mint</span></div>'
     : '<div class="t1">' + esc(dash(h.name, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>";
 
   return rowCardHtml({
@@ -781,11 +781,11 @@ function weatherHistoryStrip(days, activeIdx, todayUtcStr) {
 
 function weatherSkyArtHtml(key) {
   const palettes = {
-    storm:    { rim: "#e2e8f0", mid: "#64748b", belly: "#1e293b", bTop: "#94a3b8", bBot: "#334155", sunOp: 0, flash: true },
-    drizzle:  { rim: "#f1f5f9", mid: "#94a3b8", belly: "#334155", bTop: "#cbd5e1", bBot: "#475569", sunOp: 0, flash: false },
-    cloudy:   { rim: "#ffffff", mid: "#e2e8f0", belly: "#94a3b8", bTop: "#f8fafc", bBot: "#cbd5e1", sunOp: 0.45, flash: false },
-    clear:    { rim: "#ffffff", mid: "#f0f9ff", belly: "#bae6fd", bTop: "#ffffff", bBot: "#e0f2fe", sunOp: 0.95, flash: false },
-    heatwave: { rim: "#ffffff", mid: "#fef9c3", belly: "#7dd3fc", bTop: "#ffffff", bBot: "#fef08a", sunOp: 1, flash: false },
+    storm:    { rim: "#e4e4e7", mid: "#71717a", belly: "#18181b", bTop: "#a1a1aa", bBot: "#27272a", sunOp: 0, flash: true },
+    drizzle:  { rim: "#f4f4f5", mid: "#a1a1aa", belly: "#27272a", bTop: "#d4d4d8", bBot: "#3f3f46", sunOp: 0, flash: false },
+    cloudy:   { rim: "#ffffff", mid: "#d4d4d8", belly: "#52525b", bTop: "#f4f4f5", bBot: "#71717a", sunOp: 0.45, flash: false },
+    clear:    { rim: "#ffffff", mid: "#ffedd5", belly: "#fdba74", bTop: "#ffffff", bBot: "#ff5500", sunOp: 0.95, flash: false },
+    heatwave: { rim: "#ffffff", mid: "#fed7aa", belly: "#fb923c", bTop: "#ffffff", bBot: "#ff5500", sunOp: 1, flash: false },
   };
   const p = palettes[key] || palettes.cloudy;
   const frontCloudPath = "M348 104c0-18.8 15.2-34 34-34 4.8 0 9.4 1 13.5 2.8C403.8 52.4 423.8 38 447.2 38c28.4 0 51.6 21.8 53.8 49.6 3.1-.7 6.3-1.1 9.6-1.1 19.6 0 35.4 15.8 35.4 35.3 0 19.5-15.8 35.2-35.4 35.2H378c-16.6 0-30-13.4-30-30 0-9.1 4-17.2 10.3-22.7-.2-.3-.3-.6-.3-.3Z";
@@ -934,6 +934,11 @@ function weatherHeroHtml(d) {
   return (
     '<section id="weather-hero-card" class="card card-weather weather-' + key + ' span-7" aria-label="Crypto market weather">' +
       '<div class="weather-sky" aria-hidden="true">' +
+        '<svg class="weather-radar-rings" viewBox="0 0 360 360" fill="none">' +
+          '<circle cx="180" cy="180" r="56" stroke="currentColor" stroke-width="1"/>' +
+          '<circle cx="180" cy="180" r="102" stroke="currentColor" stroke-width="1" stroke-dasharray="4 6"/>' +
+          '<circle cx="180" cy="180" r="148" stroke="currentColor" stroke-width="1"/>' +
+        '</svg>' +
         weatherSkyArtHtml(key) +
         '<span class="weather-rain">' + rainDropsHtml(44) + "</span>" +
       "</div>" +
@@ -941,7 +946,7 @@ function weatherHeroHtml(d) {
         '<div class="weather-split">' +
           '<div class="weather-pane weather-pane-main">' +
             '<div class="weather-top">' +
-              '<h2 class="weather-kicker">' + svgIcon(stateInfo.icon || "cloudSun", "sm") + "Market Weather · " + esc(dateBadge) + "</h2>" +
+              '<h2 class="weather-kicker">' + svgIcon(stateInfo.icon || "cloudSun", "sm") + "01 // Weather · " + esc(dateBadge) + "</h2>" +
               '<span class="weather-top-act">' + resetOrHintHtml + "</span>" +
             "</div>" +
             '<div class="weather-main">' +
@@ -1529,6 +1534,552 @@ async function refreshWatchlistBox(backgroundOnly = false) {
   renderSidebarWatchlist();
 }
 
+let spotlightSlides = [];
+let spotlightIdx = 0;
+let spotlightTimer = null;
+let spotlightHoverPaused = false;
+
+function buildSpotlightSlides(gems, nfts, vol) {
+  const slides = [];
+  const used = new Set();
+  const safeNfts = (nfts || []).filter((c) => c && c.id && c.image);
+  const safeGems = (gems || []).filter((g) => g && (g.base_token_address || g.token_address));
+  const safeVol = (vol?.tokens || []).filter((t) => t && t.token_address && t.image && !STABLE_SYMS.has(String(t.symbol || "").toUpperCase()));
+
+  const maxLen = Math.max(safeNfts.length, safeGems.length);
+  for (let i = 0; i < maxLen && slides.length < 6; i++) {
+    const c = safeNfts[i];
+    if (c && !used.has("nft:" + c.id)) {
+      used.add("nft:" + c.id);
+      const supply = c.items != null ? c.items : c.total_supply;
+      const floorPct = c.floor_change_24h_pct != null ? c.floor_change_24h_pct : null;
+      slides.push({
+        kind: "nft",
+        id: c.id,
+        eyebrow: "SOLANA NFT",
+        title: dash(c.name, "Collection"),
+        symbol: c.symbol || "NFT",
+        image: c.image,
+        primaryVal: c.floor_price_sol != null ? numID(c.floor_price_sol, 2, 2) + " SOL" : fmtUsd(c.floor_price_usd),
+        secondaryVal: c.floor_price_usd != null ? fmtUsd(c.floor_price_usd) : "",
+        pct: floorPct,
+        meta: [
+          c.volume_24h_usd != null ? "24h Vol " + fmtUsd(c.volume_24h_usd) : "",
+          supply != null ? fmtCompact(supply) + " items" : "",
+        ].filter(Boolean).join(" · ") || "Solana NFT Collection",
+        attr: 'data-nft-id="' + esc(c.id) + '"',
+        watchObj: {
+          kind: "nft",
+          id: c.id,
+          name: c.name,
+          symbol: c.symbol || c.name,
+          logo: c.image,
+          floor_price_usd: c.floor_price_usd,
+          volume_24h_usd: c.volume_24h_usd,
+          volume_change_24h_pct: floorPct,
+          market_cap_usd: c.market_cap_usd,
+        },
+      });
+    }
+    const g = safeGems[i];
+    if (g && slides.length < 6) {
+      const addr = g.base_token_address || g.token_address;
+      if (addr && !used.has(addr)) {
+        used.add(addr);
+        const age = g.age_hours != null ? g.age_hours : g.pool_age_hours;
+        const sym = dash(g.base_symbol || g.symbol, "TOKEN");
+        const nm = dash(g.base_name || g.name, sym);
+        slides.push({
+          kind: "token",
+          address: addr,
+          eyebrow: age != null ? "NEW GEM · " + fmtAgeShort(age) : "NEW GEM",
+          title: nm,
+          symbol: sym,
+          image: g.image || null,
+          primaryVal: fmtPrice(g.price_usd),
+          secondaryVal: g.fdv_usd != null ? "FDV " + fmtUsd(g.fdv_usd) : "",
+          pct: g.change_24h_pct,
+          meta: [shortDex(g.dex), shortAddr(addr)].filter(Boolean).join(" · "),
+          attr: 'data-gem-addr="' + esc(addr) + '"',
+          watchObj: { address: addr, symbol: sym, name: nm, logo: g.image || null },
+        });
+      }
+    }
+  }
+
+  for (const t of safeVol) {
+    if (slides.length >= 6) break;
+    if (used.has(t.token_address)) continue;
+    used.add(t.token_address);
+    const sym = dash(t.symbol, "TOKEN");
+    const nm = dash(t.name, sym);
+    slides.push({
+      kind: "token",
+      address: t.token_address,
+      eyebrow: "MOST TRADED",
+      title: nm,
+      symbol: sym,
+      image: t.image,
+      primaryVal: fmtPrice(t.price_usd),
+      secondaryVal: t.volume_24h_usd != null ? "24h Vol " + fmtUsd(t.volume_24h_usd) : "",
+      pct: t.change_24h_pct,
+      meta: "Solana Ecosystem · " + shortAddr(t.token_address),
+      attr: 'data-gem-addr="' + esc(t.token_address) + '"',
+      watchObj: { address: t.token_address, symbol: sym, name: nm, logo: t.image },
+    });
+  }
+  return slides;
+}
+
+function spotlightSlideInnerHtml(s, idx, total) {
+  if (!s) return "";
+  const gradStyle = coinStyleFor(s.symbol || s.title);
+  const bgImg = s.image
+    ? '<img class="spot-art-glow" src="' + esc(s.image) + '" alt="" loading="eager" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">'
+    : "";
+  const monoText = esc((String(s.symbol || s.title || "?").replace(/[^A-Za-z0-9]/g, "") || "?").slice(0, 2).toUpperCase());
+  const portrait =
+    '<div class="spot-portrait' + (s.kind === "nft" ? " is-nft" : "") + '" style="' + gradStyle + '">' +
+      '<span class="spot-portrait-fb">' + monoText + "</span>" +
+      (s.image ? '<img src="' + esc(s.image) + '" alt="' + esc(s.title) + '" loading="eager" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : "") +
+    "</div>";
+
+  return (
+    bgImg +
+    '<div class="spot-content">' +
+      '<div class="spot-badge-row">' +
+        '<span class="spot-cat-pill">' + esc(s.eyebrow) + "</span>" +
+        '<span class="spot-count">' + String(idx + 1).padStart(2, "0") + " / " + String(total).padStart(2, "0") + "</span>" +
+      "</div>" +
+      '<div class="spot-hero-body">' +
+        portrait +
+        '<div class="spot-info">' +
+          '<div class="spot-title">' + esc(s.title) + "</div>" +
+          '<div class="spot-sym">' + esc(s.symbol) + (s.secondaryVal ? " · " + esc(s.secondaryVal) : "") + "</div>" +
+          '<div class="spot-price-row">' +
+            '<span class="spot-price">' + esc(s.primaryVal) + "</span>" +
+            (s.pct != null ? chip(s.pct) : "") +
+          "</div>" +
+          '<div class="spot-meta">' + esc(s.meta) + "</div>" +
+        "</div>" +
+      "</div>" +
+      '<div class="spot-foot">' +
+        '<div class="spot-dots" role="tablist" aria-label="Spotlight slides">' +
+          Array.from({ length: total }, (_, i) => {
+            const sl = spotlightSlides[i];
+            const lbl = sl ? String(sl.symbol || sl.title || "").slice(0, 10) : String(i + 1);
+            return '<button type="button" class="spot-dot' + (i === idx ? " is-on" : "") + '" data-spot-dot="' + i + '" aria-label="Slide ' + (i + 1) + '">' + esc(lbl) + "</button>";
+          }).join("") +
+        "</div>" +
+        '<div class="spot-actions">' +
+          rowWatchBtn(s.watchObj) +
+          '<button type="button" class="btn sm is-white-pill" ' + s.attr + ">Inspect &rarr;</button>" +
+        "</div>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
+function spotlightCardHtml(slides) {
+  if (!slides || !slides.length) return "";
+  if (spotlightIdx >= slides.length) spotlightIdx = 0;
+  const cur = slides[spotlightIdx];
+  return (
+    '<section id="spotlight-card" class="card card-spotlight span-5" aria-label="Radar Spotlight Slideshow">' +
+      '<div class="card-head spot-card-head">' +
+        '<h2>' + panelMarkHtml("radar") + "Radar Spotlight</h2>" +
+        '<div class="spot-nav-btns">' +
+          '<button type="button" class="spot-arrow" data-spot-prev="1" aria-label="Previous spotlight">' + svgIcon("chevron", "sm") + "</button>" +
+          '<button type="button" class="spot-arrow is-next" data-spot-next="1" aria-label="Next spotlight">' + svgIcon("chevron", "sm") + "</button>" +
+        "</div>" +
+      "</div>" +
+      '<div id="spot-stage" class="spot-stage">' + spotlightSlideInnerHtml(cur, spotlightIdx, slides.length) + "</div>" +
+    "</section>"
+  );
+}
+
+function renderSpotlightSlide(newIdx) {
+  if (!spotlightSlides.length) return;
+  spotlightIdx = ((newIdx % spotlightSlides.length) + spotlightSlides.length) % spotlightSlides.length;
+  const stage = $("#spot-stage");
+  if (!stage) return;
+  stage.classList.add("is-swapping");
+  stage.innerHTML = spotlightSlideInnerHtml(spotlightSlides[spotlightIdx], spotlightIdx, spotlightSlides.length);
+  requestAnimationFrame(() => stage.classList.remove("is-swapping"));
+}
+
+function startSpotlightTimer() {
+  if (spotlightTimer) clearInterval(spotlightTimer);
+  spotlightTimer = setInterval(() => {
+    if (state.tab !== "home" || spotlightHoverPaused || document.hidden || spotlightSlides.length < 2) return;
+    renderSpotlightSlide(spotlightIdx + 1);
+  }, 5600);
+}
+
+function gemPosterCard(g) {
+  const sym = dash(g.base_symbol || g.symbol, "–");
+  const nm = esc(dash(g.base_name || g.name, "–"));
+  const age = g.age_hours != null ? g.age_hours : g.pool_age_hours;
+  const addr = g.base_token_address || g.token_address || "";
+  const dexName = esc(shortDex(g.dex));
+  const gradStyle = coinStyleFor(sym);
+  const mono = esc((String(sym).replace(/[^A-Za-z0-9]/g, "") || "?").slice(0, 2).toUpperCase());
+  const echoImg = g.image
+    ? '<img class="poster-echo" src="' + esc(g.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">'
+    : "";
+  const pfp =
+    '<div class="poster-pfp" style="' + gradStyle + '">' +
+      '<span class="poster-pfp-fb">' + mono + "</span>" +
+      (g.image ? '<img src="' + esc(g.image) + '" alt="' + esc(sym) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : "") +
+    "</div>";
+
+  return (
+    '<div class="poster-card tap" data-gem-addr="' + esc(addr) + '" title="Inspect token details &amp; safety">' +
+      echoImg +
+      '<div class="poster-top">' +
+        pfp +
+        '<div class="poster-top-right">' +
+          (g.change_24h_pct != null ? chip(g.change_24h_pct) : "") +
+          rowWatchBtn(addr, g.base_symbol || g.symbol, g.base_name || g.name, g.image) +
+        "</div>" +
+      "</div>" +
+      '<div class="poster-body">' +
+        '<div class="t1 poster-title">' + nm + ' <span class="t1-sub">' + esc(sym) + "</span></div>" +
+        '<div class="poster-price">' + esc(fmtPrice(g.price_usd)) + "</div>" +
+        '<div class="poster-meta">' +
+          "<span>" + dexName + "</span>" +
+          (age != null ? "<span>· " + fmtAgeShort(age) + "</span>" : "") +
+          (g.fdv_usd != null ? "<span>· FDV " + fmtUsd(g.fdv_usd) + "</span>" : "") +
+          (g.thin_liquidity ? ' <span class="mpill warn">Thin liq</span>' : "") +
+        "</div>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
+function nftPosterCard(c) {
+  const supply = c.items != null ? c.items : c.total_supply;
+  const floorPct = c.floor_change_24h_pct != null ? c.floor_change_24h_pct : null;
+  const primaryUsd = c.floor_price_usd != null ? fmtUsd(c.floor_price_usd) : fmtUsd(c.market_cap_usd);
+  const floorLabel = c.floor_price_sol != null ? numID(c.floor_price_sol, 2, 2) + " SOL" : primaryUsd;
+  const gradStyle = coinStyleFor(c.name || c.symbol || "N");
+  const mono = esc((String(c.name || "NFT").replace(/[^A-Za-z0-9]/g, "") || "NF").slice(0, 2).toUpperCase());
+
+  return (
+    '<div class="nft-poster tap" data-nft-id="' + esc(c.id || "") + '" title="Inspect collection">' +
+      '<div class="nft-poster-art" style="' + gradStyle + '">' +
+        '<span class="nft-poster-fb">' + mono + "</span>" +
+        (c.image ? '<img src="' + esc(c.image) + '" alt="' + esc(c.name || "NFT") + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : "") +
+        '<div class="nft-poster-overlay">' +
+          (floorPct != null ? chip(floorPct) : "<span></span>") +
+          rowWatchBtn({
+            kind: "nft",
+            id: c.id,
+            name: c.name,
+            symbol: c.symbol || c.name,
+            logo: c.image,
+            floor_price_usd: c.floor_price_usd,
+            volume_24h_usd: c.volume_24h_usd,
+            volume_change_24h_pct: floorPct,
+            market_cap_usd: c.market_cap_usd,
+          }) +
+        "</div>" +
+      "</div>" +
+      '<div class="nft-poster-foot">' +
+        '<div class="t1 nft-poster-title">' + esc(dash(c.name, "–")) + "</div>" +
+        '<div class="nft-poster-nums">' +
+          '<b>' + esc(floorLabel) + "</b>" +
+          (c.floor_price_sol != null && primaryUsd !== "–" ? "<span>" + esc(primaryUsd) + "</span>" : "") +
+        "</div>" +
+        '<div class="poster-meta">' +
+          (c.volume_24h_usd != null ? "<span>24h Vol " + fmtUsd(c.volume_24h_usd) + "</span>" : "") +
+          (supply != null ? "<span>· " + fmtCompact(supply) + "</span>" : "") +
+        "</div>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
+function mqTokenTile(t, isGlobal = false) {
+  const sym = dash(t.base_symbol || t.symbol, "?");
+  const nm = dash(t.base_name || t.name, sym);
+  const addr = t.base_token_address || t.token_address;
+  const attr = isGlobal
+    ? (t.id ? ' data-global-coin="' + esc(t.id) + '"' : "")
+    : (addr ? ' data-gem-addr="' + esc(addr) + '"' : (t.id ? ' data-vol-coin="' + esc(t.id) + '"' : ""));
+  const mono = esc((String(sym).replace(/[^A-Za-z0-9]/g, "") || "?").slice(0, 2).toUpperCase());
+  const gradStyle = coinStyleFor(sym);
+  const pct = t.change_24h_pct;
+  const pctStr = pct == null ? "" : (pct >= 0 ? "+" : "") + numID(pct, 1, 1) + "%";
+  const pctCls = pct == null ? "is-flat" : (pct >= 0 ? "is-up" : "is-down");
+  return (
+    '<button type="button" class="mq-tile mq-tile-pfp"' + attr + ' title="' + esc(nm) + '">' +
+      '<span class="mq-thumb-box' + (t.image ? "" : " no-img") + '">' +
+        '<span class="mq-fb" style="' + gradStyle + '">' + mono + "</span>" +
+        (t.image ? '<img class="mq-bg-glow" src="' + esc(t.image) + '" alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
+        (t.image ? '<img class="mq-pfp-main" src="' + esc(t.image) + '" alt="' + esc(sym) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add(\'no-img\');this.remove()">' : "") +
+      "</span>" +
+      '<span class="mq-tile-meta">' +
+        '<span class="mq-tile-row"><b>' + esc(sym.toUpperCase()) + '</b><span class="mq-pct ' + pctCls + '">' + esc(pctStr) + "</span></span>" +
+        '<span class="mq-tile-sub">' + esc(fmtPrice(t.price_usd)) + "</span>" +
+      "</span>" +
+    "</button>"
+  );
+}
+
+function mqNftTile(c, isGlobal = false) {
+  const nm = dash(c.name, "Collection");
+  const attr = c.id ? ' data-nft-id="' + esc(c.id) + '"' : "";
+  const mono = esc((String(nm).replace(/[^A-Za-z0-9]/g, "") || "NF").slice(0, 2).toUpperCase());
+  const gradStyle = coinStyleFor(nm);
+  const pct = c.floor_change_24h_pct;
+  const pctStr = pct == null ? "" : (pct >= 0 ? "+" : "") + numID(pct, 1, 1) + "%";
+  const pctCls = pct == null ? "is-flat" : (pct >= 0 ? "is-up" : "is-down");
+  const floorStr = !isGlobal && c.floor_price_sol != null
+    ? numID(c.floor_price_sol, 2, 2) + " SOL"
+    : (c.floor_price_usd != null ? fmtUsd(c.floor_price_usd) : (c.volume_24h_usd != null ? fmtUsd(c.volume_24h_usd) : "–"));
+  return (
+    '<button type="button" class="mq-tile mq-tile-nft"' + attr + ' title="' + esc(nm) + '">' +
+      '<span class="mq-nft-cover" style="' + gradStyle + '">' +
+        '<span class="mq-fb">' + mono + "</span>" +
+        (c.image ? '<img src="' + esc(c.image) + '" alt="' + esc(nm) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : "") +
+        (pctStr ? '<span class="mq-float-pct ' + pctCls + '">' + esc(pctStr) + "</span>" : "") +
+      "</span>" +
+      '<span class="mq-tile-meta">' +
+        '<span class="mq-tile-name">' + esc(nm) + "</span>" +
+        '<span class="mq-tile-sub">Floor ' + esc(floorStr) + "</span>" +
+      "</span>" +
+    "</button>"
+  );
+}
+
+function fillMarqueeList(items, minCount = 16) {
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return [];
+  const out = [];
+  while (out.length < minCount) out.push(...list);
+  return out;
+}
+
+function marqueeStripHtml(label, dir, itemsHtml) {
+  if (!itemsHtml) return "";
+  return (
+    '<div class="mq-row">' +
+      '<div class="mq-row-head">' +
+        '<span class="mq-label">' + esc(label) + "</span>" +
+      "</div>" +
+      '<div class="mq-viewport" data-mq-dir="' + esc(dir) + '">' +
+        '<div class="mq-track mq-' + dir + '">' +
+          '<div class="mq-set">' + itemsHtml + "</div>" +
+          '<div class="mq-set" aria-hidden="true">' + itemsHtml + "</div>" +
+        "</div>" +
+      "</div>" +
+    "</div>"
+  );
+}
+
+const mqActiveViewports = new Set();
+let mqRafId = 0;
+let mqLastTs = 0;
+
+function tickMarquees(ts) {
+  if (!mqLastTs) mqLastTs = ts;
+  const dt = Math.min(0.064, Math.max(0.001, (ts - mqLastTs) / 1000));
+  mqLastTs = ts;
+  const reduceMotion = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const now = performance.now();
+
+  for (const vp of mqActiveViewports) {
+    if (!vp.isConnected) {
+      mqActiveViewports.delete(vp);
+      continue;
+    }
+    const track = vp.firstElementChild;
+    if (!track) continue;
+    const half = Math.floor(track.scrollWidth / 2);
+    if (half <= vp.clientWidth || !vp.clientWidth) continue;
+
+    if (!vp._mqInited) {
+      vp._mqInited = true;
+      vp.scrollLeft = Math.floor(half * 0.5);
+      vp._mqPos = vp.scrollLeft;
+    }
+
+    if (!vp._mqDrag && !vp._mqHover && !reduceMotion && now >= (vp._mqPauseUntil || 0)) {
+      const speed = vp.dataset.mqDir === "right" ? -28 : 28;
+      const prev = vp._mqPos != null ? vp._mqPos : vp.scrollLeft;
+      let next = prev + speed * dt;
+      if (next <= 2) next += half;
+      else if (next >= half + 2) next -= half;
+      vp._mqPos = next;
+      vp.scrollLeft = next;
+    }
+  }
+
+  if (mqActiveViewports.size > 0) {
+    mqRafId = requestAnimationFrame(tickMarquees);
+  } else {
+    mqRafId = 0;
+    mqLastTs = 0;
+  }
+}
+
+function initMarqueeScroll(root) {
+  if (!root) return;
+  root.querySelectorAll(".mq-viewport").forEach((vp) => {
+    if (vp._mqBound) {
+      mqActiveViewports.add(vp);
+      return;
+    }
+    vp._mqBound = true;
+    const track = vp.firstElementChild;
+    const halfNow = track ? Math.floor(track.scrollWidth / 2) : 0;
+    if (halfNow > vp.clientWidth && vp.clientWidth > 0) {
+      vp._mqInited = true;
+      vp.scrollLeft = Math.floor(halfNow * 0.5);
+      vp._mqPos = vp.scrollLeft;
+    }
+
+    const pauseBriefly = (ms = 1400) => {
+      vp._mqPauseUntil = performance.now() + ms;
+    };
+
+    const wrapIfNeeded = () => {
+      if (vp._mqDrag) return;
+      const t = vp.firstElementChild;
+      const half = t ? Math.floor(t.scrollWidth / 2) : 0;
+      if (half <= vp.clientWidth || !vp.clientWidth) return;
+      if (vp.scrollLeft <= 2) {
+        vp.scrollLeft += half;
+        vp._mqPos = vp.scrollLeft;
+      } else if (vp.scrollLeft >= half + 2 && vp.scrollWidth - vp.clientWidth > half + 4) {
+        vp.scrollLeft -= half;
+        vp._mqPos = vp.scrollLeft;
+      }
+    };
+
+    vp.addEventListener("touchstart", () => pauseBriefly(2200), { passive: true });
+    vp.addEventListener("touchend", () => { pauseBriefly(1400); setTimeout(wrapIfNeeded, 180); }, { passive: true });
+    vp.addEventListener("wheel", () => { pauseBriefly(1400); wrapIfNeeded(); }, { passive: true });
+    vp.addEventListener("mouseenter", () => { vp._mqHover = true; });
+    vp.addEventListener("mouseleave", () => { vp._mqHover = false; });
+    vp.addEventListener("scroll", () => {
+      if (vp._mqDrag) {
+        vp._mqPos = vp.scrollLeft;
+        return;
+      }
+      if (vp._mqPos != null && Math.abs(vp.scrollLeft - Math.round(vp._mqPos)) > 2.5) {
+        pauseBriefly(1400);
+        wrapIfNeeded();
+        vp._mqPos = vp.scrollLeft;
+      }
+    }, { passive: true });
+
+    let downX = 0;
+    let startLeft = 0;
+    let pointerActive = false;
+    vp.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") return;
+      pointerActive = true;
+      downX = e.clientX;
+      startLeft = vp.scrollLeft;
+      vp._mqDragged = false;
+    });
+    vp.addEventListener("pointermove", (e) => {
+      if (!pointerActive || e.pointerType === "touch") return;
+      const dx = e.clientX - downX;
+      if (!vp._mqDrag && Math.abs(dx) > 6) {
+        vp._mqDrag = true;
+        vp._mqDragged = true;
+        vp.classList.add("is-dragging");
+        try { vp.setPointerCapture(e.pointerId); } catch {}
+      }
+      if (vp._mqDrag) {
+        const t = vp.firstElementChild;
+        const half = t ? Math.floor(t.scrollWidth / 2) : 0;
+        let target = startLeft - dx;
+        if (half > vp.clientWidth) {
+          if (target <= 2) { startLeft += half; target += half; }
+          else if (target >= half + 2) { startLeft -= half; target -= half; }
+        }
+        vp.scrollLeft = target;
+        vp._mqPos = vp.scrollLeft;
+        pauseBriefly(1400);
+      }
+    });
+    const endDrag = (e) => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      if (vp._mqDrag) {
+        vp._mqDrag = false;
+        vp.classList.remove("is-dragging");
+        pauseBriefly(1200);
+        try { if (e && e.pointerId != null) vp.releasePointerCapture(e.pointerId); } catch {}
+        setTimeout(() => { vp._mqDragged = false; }, 90);
+      }
+    };
+    vp.addEventListener("pointerup", endDrag);
+    vp.addEventListener("pointercancel", endDrag);
+    vp.addEventListener("click", (e) => {
+      if (vp._mqDragged) {
+        vp._mqDragged = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    mqActiveViewports.add(vp);
+  });
+
+  if (mqActiveViewports.size > 0 && !mqRafId) {
+    mqRafId = requestAnimationFrame(tickMarquees);
+  }
+}
+
+function marqueeShowcaseWrapHtml(id, ariaLabel, rows) {
+  const html = rows.filter(Boolean).join("");
+  if (!html) return "";
+  return '<section id="' + esc(id) + '" class="marquee-showcase span-12" aria-label="' + esc(ariaLabel) + '">' + html + "</section>";
+}
+
+function sortNftsByChange(collections, limit = 14) {
+  return [...(collections || []).filter((c) => c && c.image)]
+    .sort((a, b) => (b.floor_change_24h_pct ?? -Infinity) - (a.floor_change_24h_pct ?? -Infinity))
+    .slice(0, limit);
+}
+
+function solanaMarqueeShowcaseHtml(g, n, v) {
+  const rawGems = (g?.gems || []).filter(Boolean);
+  const gemSrc = rawGems.length ? rawGems : (v?.tokens || []).filter((t) => t && t.image).slice(0, 14);
+  const gemTiles = fillMarqueeList(gemSrc, 16);
+  const solNftGems = fillMarqueeList(sortNftsByChange(n?.collections, 14), 16);
+  return marqueeShowcaseWrapHtml("marquee-showcase", "Live Solana Visual Feed", [
+    gemTiles.length ? marqueeStripHtml("Solana Gems →", "right", gemTiles.map((t) => mqTokenTile(t, false)).join("")) : "",
+    solNftGems.length ? marqueeStripHtml("Solana NFT Gems ←", "left", solNftGems.map((c) => mqNftTile(c, false)).join("")) : "",
+  ]);
+}
+
+function nftPairMarqueeHtml(id, ariaLabel, collections, isGlobal = false) {
+  const allNfts = (collections || []).filter((c) => c && c.image);
+  const topNfts = fillMarqueeList(
+    [...allNfts].sort((a, b) => (b.market_cap_usd ?? b.volume_24h_usd ?? 0) - (a.market_cap_usd ?? a.volume_24h_usd ?? 0)).slice(0, 14),
+    16,
+  );
+  const trendingNfts = fillMarqueeList(sortNftsByChange(allNfts, 14), 16);
+  return marqueeShowcaseWrapHtml(id, ariaLabel, [
+    topNfts.length ? marqueeStripHtml("Top NFT →", "right", topNfts.map((c) => mqNftTile(c, isGlobal)).join("")) : "",
+    trendingNfts.length ? marqueeStripHtml("Trending NFT ←", "left", trendingNfts.map((c) => mqNftTile(c, isGlobal)).join("")) : "",
+  ]);
+}
+
+function globalMarqueeShowcaseHtml(ng) {
+  return nftPairMarqueeHtml("global-marquee-showcase", "Live Global NFT Visual Feed", ng?.collections, true);
+}
+
+function solanaMarketMarqueeHtml(nftsAll) {
+  return nftPairMarqueeHtml("solana-marquee-showcase", "Live Solana NFT Visual Feed", nftsAll, false);
+}
+
 async function loadHome() {
   placeholderIfEmpty($("#home-root"), 4);
   const [v, g, n, t, gr] = await Promise.all([
@@ -1547,25 +2098,26 @@ async function loadHome() {
     return;
   }
 
-  const gemsTop = (g?.gems || []).slice(0, 4);
-  const nftTop = (n?.collections || []).slice(0, 4);
-
   const solMarket = t && t.market;
   const quickPresets = WALLET_PRESETS.map((p) =>
     '<a href="#' + esc(p.address) + '" class="qchip" data-open-wallet="' + esc(p.address) + '">' +
     esc(p.label) + "</a>",
   ).join("");
-
-  const gemsSpan = nftTop.length ? "span-7" : "span-12";
-  const nftSpan = gemsTop.length ? "span-5" : "span-12";
+  const totalVol = Number(v.total_volume_24h_usd || 0);
+  const nativeVol = Number(v.native_volume_24h_usd || 0);
+  const nativeSharePct = totalVol > 0 ? Math.min(100, Math.max(4, Math.round((nativeVol / totalVol) * 100))) : 0;
 
   $("#home-root").innerHTML =
     (gr ? weatherHeroHtml(gr) : "") +
-    '<section class="card card-hero card-solana span-5">' +
+    '<section id="solana-pulse-card" class="card card-hero card-solana span-5">' +
       solWatermarkHtml("home") +
-      '<div class="card-head"><h2>' + solMarkHtml("home") + 'Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+      '<div class="card-head"><h2>' + solMarkHtml("home") + '02 // Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub"><span>' + v.tokens.length + " top coins</span><span>·</span><span>Updated " + relTime(epCache["volume"]?.ts || Date.now()) + "</span></p>" +
+      '<div class="pulse-ratio-wrap">' +
+        '<div class="pulse-ratio-meta"><span>Native share (non-stables)</span><b>' + nativeSharePct + "%</b></div>" +
+        '<div class="pulse-ratio-bar"><i style="width:' + nativeSharePct + '%"></i></div>' +
+      "</div>" +
       '<div class="pulse-split">' +
         '<div class="pulse-box"><div class="pulse-l">' + svgIcon("activity", "sm") + 'Native (no stables)</div><div class="pulse-v">' + fmtUsd(v.native_volume_24h_usd) + "</div></div>" +
         '<div class="pulse-box"><div class="pulse-l">' + svgIcon("radar", "sm") + 'SOL Price</div><div class="pulse-v">' + (solMarket?.price_usd != null ? fmtPrice(solMarket.price_usd) : "–") + " " + (solMarket?.change_24h_pct != null ? chip(solMarket.change_24h_pct) : "") + "</div></div>" +
@@ -1573,29 +2125,18 @@ async function loadHome() {
       '<div class="preset-row"><span class="preset-label">Wallet Radar:</span>' + quickPresets + "</div>" +
     "</section>" +
 
-    (gemsTop.length
-      ? '<section class="card ' + gemsSpan + '"><div class="card-head"><h2>' + panelMarkHtml("sparkles", "emerald") + 'New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
-        '<div class="rows">' + gemsTop.map(gemRow).join("") + "</div></section>"
-      : "") +
-
-    (nftTop.length
-      ? '<section class="card ' + nftSpan + '"><div class="card-head"><h2>' + panelMarkHtml("flame", "flame") + 'Hot NFTs</h2><span class="head-badge">Solana</span></div>' +
-        '<div class="rows">' + nftTop.map(nftRow).join("") + "</div></section>"
-      : "") +
+    solanaMarqueeShowcaseHtml(g, n, v) +
 
     safetyScannerCardHtml();
 
   refreshWatchlistBox();
   scheduleCardDepth();
+  initMarqueeScroll($("#home-root"));
   dismissSplash();
 
-  // Silently warm global market cache so typing BTC/ETH/XRP in search autocomplete has live prices & logos
-  if (!epCache["globalMarket"]) {
-    fetchApi("/api/market/global", 25000, { silent: true }).then((gm) => {
-      if (gm) {
-        lastGlobalMarketState = gm;
-        epCache["globalMarket"] = { data: gm, ts: Date.now(), force: false, source: "live" };
-      }
+  if (!lastGlobalMarketState) {
+    ep("globalMarket", "/api/market/global", 25000).then((gm) => {
+      if (gm) lastGlobalMarketState = gm;
     });
   }
 }
@@ -1604,6 +2145,8 @@ async function loadHome() {
 
 const INITIAL_MARKET_ITEMS = 10;
 const marketExpanded = {
+  solanaTop: false,
+  solanaGainers: false,
   volume: false,
   gems: false,
   nfts: false,
@@ -1613,6 +2156,7 @@ const marketExpanded = {
 };
 let lastMarketState = null;
 let lastGlobalMarketState = null;
+let lastGlobalNftsState = null;
 let marketLoadSeq = 0;
 
 function marketScopeBarHtml(scope) {
@@ -1704,14 +2248,60 @@ function globalCoinRow(c, { mode = "mcap", maxVol = 1, idx = 0 } = {}) {
   });
 }
 
-function renderMarketCards(v, gemsAll, nftsAll) {
+function solanaCoinRow(t, { mode = "mcap", maxVol = 1, idx = 0 } = {}) {
+  const sym = dash(t.symbol, "–");
+  const addr = t.token_address || "";
+  const clickAttr = addr
+    ? ' data-gem-addr="' + esc(addr) + '"'
+    : (t.id ? ' data-vol-coin="' + esc(t.id) + '"' : "");
+  const leftParts = ['<span class="mval">#' + (idx + 1) + "</span>"];
+  if (mode === "mcap") {
+    if (t.market_cap_usd != null) leftParts.push("<span>MCap " + fmtUsd(t.market_cap_usd) + "</span>");
+  } else {
+    if (t.volume_24h_usd != null) leftParts.push("<span>Vol " + fmtUsd(t.volume_24h_usd) + "</span>");
+  }
+  if (STABLE_SYMS.has(String(sym).toUpperCase()) && mode === "volume") {
+    leftParts.push("<span>Stablecoin</span>");
+  }
+  const vbar = mode === "volume"
+    ? '<div class="vbar"><i data-w="' + Math.max(4, Math.round(((t.volume_24h_usd || 0) / maxVol) * 100)) + '"></i></div>'
+    : "";
+  return rowCardHtml({
+    cls: clickAttr ? "tap" : "",
+    attr: clickAttr,
+    title: "Inspect token details & safety",
+    avatar: avatarHtml(t.image, sym),
+    titleHtml: '<div class="t1">' + esc(dash(t.name, "–")) + ' <span class="t1-sub">' + esc(sym) + "</span></div>",
+    subHtml: metaLineHtml(leftParts) + vbar,
+    numHtml: numInlineHtml(fmtPrice(t.price_usd), t.change_24h_pct),
+    watchHtml: addr ? rowWatchBtn(addr, t.symbol, t.name, t.image) : "",
+  });
+}
+
+function renderMarketCards(v, nftsAll) {
   const root = $("#market-root");
   if (!root || !v) return;
-  const volAll = Array.isArray(v.tokens) ? v.tokens : [];
+  const allTokens = Array.isArray(v.tokens) ? v.tokens : [];
+  const topAll = [...allTokens]
+    .filter((t) => (t.market_cap_usd ?? 0) > 0)
+    .sort((a, b) => (b.market_cap_usd ?? 0) - (a.market_cap_usd ?? 0))
+    .slice(0, 50);
+  const gainAll = [...allTokens]
+    .filter((t) => !STABLE_SYMS.has(String(t.symbol || "").toUpperCase()) && t.change_24h_pct != null && ((t.market_cap_usd ?? 0) >= 1e6 || (t.volume_24h_usd ?? 0) >= 250e3))
+    .sort((a, b) => (b.change_24h_pct ?? -Infinity) - (a.change_24h_pct ?? -Infinity))
+    .slice(0, 20);
+  const volAll = [...allTokens]
+    .filter((t) => (t.volume_24h_usd ?? 0) > 0)
+    .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
+    .slice(0, 50);
   const maxVol = Math.max(1, ...volAll.map((t) => t.volume_24h_usd || 0));
+
+  const topShown = marketExpanded.solanaTop ? topAll : topAll.slice(0, INITIAL_MARKET_ITEMS);
+  const gainShown = marketExpanded.solanaGainers ? gainAll : gainAll.slice(0, INITIAL_MARKET_ITEMS);
   const volShown = marketExpanded.volume ? volAll : volAll.slice(0, INITIAL_MARKET_ITEMS);
-  const gemsShown = marketExpanded.gems ? gemsAll : gemsAll.slice(0, INITIAL_MARKET_ITEMS);
-  const nftsShown = marketExpanded.nfts ? nftsAll : nftsAll.slice(0, INITIAL_MARKET_ITEMS);
+
+  const colCount = [topAll.length, gainAll.length, volAll.length].filter(Boolean).length;
+  const trioSpan = colCount === 3 ? "span-4" : colCount === 2 ? "span-6" : "span-12";
 
   root.innerHTML =
     marketScopeBarHtml("solana") +
@@ -1726,40 +2316,42 @@ function renderMarketCards(v, gemsAll, nftsAll) {
       "</div>" +
       (v.note ? '<p class="fine">' + esc(v.note) + "</p>" : "") +
     "</section>" +
+    solanaMarketMarqueeHtml(nftsAll) +
+
+    (topAll.length
+      ? '<section class="card global-trio-card sol-trio-card ' + trioSpan + '">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("globe", "blue") + 'Top Solana Coins</h2><span class="head-badge">MCap · ' + topShown.length + (topAll.length > topShown.length ? "/" + topAll.length : "") + "</span></div>" +
+        '<p class="desc">Largest Solana ecosystem tokens ranked by market capitalization.</p>' +
+        '<div class="rows">' + topShown.map((t, idx) => solanaCoinRow(t, { mode: "mcap", idx })).join("") + "</div>" +
+        marketMoreBtn("solanaTop", topAll.length) +
+      "</section>"
+      : "") +
+
+    (gainAll.length
+      ? '<section class="card global-trio-card sol-trio-card ' + trioSpan + '">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Solana Gainers</h2><span class="head-badge">24h · Liquid Tokens</span></div>' +
+        '<p class="desc">Strongest 24h percentage movers among liquid Solana tokens.</p>' +
+        '<div class="rows">' + gainShown.map((t, idx) => solanaCoinRow(t, { mode: "gainer", idx })).join("") + "</div>" +
+        marketMoreBtn("solanaGainers", gainAll.length) +
+      "</section>"
+      : "") +
 
     (volAll.length
-      ? '<section class="card ' + (gemsAll.length ? "span-7" : "span-12") + '">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("activity", "blue") + 'Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
-        '<p class="desc">Bar length reflects share of Solana ecosystem trading today.</p>' +
-        '<div class="rows">' + volShown.map((t) => volumeRow(t, maxVol)).join("") + "</div>" +
+      ? '<section class="card global-trio-card sol-trio-card ' + trioSpan + '">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("activity", "indigo") + 'Solana Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h · " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
+        '<p class="desc">Highest 24h trading volume across Solana DEX &amp; CEX pairs.</p>' +
+        '<div class="rows">' + volShown.map((t, idx) => solanaCoinRow(t, { mode: "volume", maxVol, idx })).join("") + "</div>" +
         marketMoreBtn("volume", volAll.length) +
-      "</section>"
-      : "") +
-
-    (gemsAll.length
-      ? '<section class="card ' + (volAll.length ? "span-5" : "span-12") + '">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("sparkles", "emerald") + 'New Gems</h2><span class="head-badge">' + svgIcon("clock", "sm") + "&le;48h · FDV &ge;$1M</span></div>" +
-        '<p class="desc">Wash-traded pools filtered out. Tap any token for safety checks or bookmark to save.</p>' +
-        '<div class="rows">' + gemsShown.map(gemRow).join("") + "</div>" +
-        marketMoreBtn("gems", gemsAll.length) +
-      "</section>"
-      : "") +
-
-    (nftsAll.length
-      ? '<section class="card span-12">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("grid", "violet") + 'NFT Collections</h2><span class="head-badge">24h momentum</span></div>' +
-        '<p class="desc">Curated CoinGecko Solana collections. Tap a collection for floor, owners &amp; supply.</p>' +
-        '<div class="rows">' + nftsShown.map(nftRow).join("") + "</div>" +
-        marketMoreBtn("nfts", nftsAll.length) +
       "</section>"
       : "");
   animateBars(root);
   syncDesktopNav();
   renderSidebarWatchlist();
   scheduleCardDepth();
+  initMarqueeScroll(root);
 }
 
-function renderGlobalMarketCards(gm) {
+function renderGlobalMarketCards(gm, ng) {
   const root = $("#market-root");
   if (!root || !gm) return;
   const ov = gm.overview || {};
@@ -1771,6 +2363,9 @@ function renderGlobalMarketCards(gm) {
   const topShown = marketExpanded.globalTop ? topAll : topAll.slice(0, INITIAL_MARKET_ITEMS);
   const gainShown = marketExpanded.globalGainers ? gainAll : gainAll.slice(0, INITIAL_MARKET_ITEMS);
   const volShown = marketExpanded.globalVolume ? volAll : volAll.slice(0, INITIAL_MARKET_ITEMS);
+
+  const colCount = [topAll.length, gainAll.length, volAll.length].filter(Boolean).length;
+  const trioSpan = colCount === 3 ? "span-4" : colCount === 2 ? "span-6" : "span-12";
 
   root.innerHTML =
     marketScopeBarHtml("global") +
@@ -1794,29 +2389,30 @@ function renderGlobalMarketCards(gm) {
         (ov.markets != null ? '<span class="mpill">' + numID(ov.markets, 0, 0) + " exchanges</span>" : "") +
       "</div>" +
     "</section>" +
+    globalMarqueeShowcaseHtml(ng || lastGlobalNftsState) +
 
     (topAll.length
-      ? '<section class="card ' + (gainAll.length ? "span-7" : "span-12") + '">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("globe", "blue") + 'Top Global Coins</h2><span class="head-badge">By MCap · top ' + topShown.length + (topAll.length > topShown.length ? "/" + topAll.length : "") + "</span></div>" +
-        '<p class="desc">Largest cryptocurrencies across all networks. Solana ecosystem coins carry a Solana badge.</p>' +
+      ? '<section class="card global-trio-card ' + trioSpan + '">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("globe", "blue") + 'Top Global Coins</h2><span class="head-badge">MCap · ' + topShown.length + (topAll.length > topShown.length ? "/" + topAll.length : "") + "</span></div>" +
+        '<p class="desc">Largest cryptocurrencies across all networks. Solana assets highlighted.</p>' +
         '<div class="rows">' + topShown.map((c, idx) => globalCoinRow(c, { mode: "mcap", idx })).join("") + "</div>" +
         marketMoreBtn("globalTop", topAll.length) +
       "</section>"
       : "") +
 
     (gainAll.length
-      ? '<section class="card ' + (topAll.length ? "span-5" : "span-12") + '">' +
+      ? '<section class="card global-trio-card ' + trioSpan + '">' +
         '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Global Gainers</h2><span class="head-badge">24h · Top 150 MCap</span></div>' +
-        '<p class="desc">Strongest 24h percentage movers among liquid global market-cap leaders.</p>' +
+        '<p class="desc">Strongest 24h movers among liquid global market-cap leaders.</p>' +
         '<div class="rows">' + gainShown.map((c, idx) => globalCoinRow(c, { mode: "gainer", idx })).join("") + "</div>" +
         marketMoreBtn("globalGainers", gainAll.length) +
       "</section>"
       : "") +
 
     (volAll.length
-      ? '<section class="card span-12">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("activity", "indigo") + 'Global Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h vol · top " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
-        '<p class="desc">Highest 24h trading volume across global exchanges and networks.</p>' +
+      ? '<section class="card global-trio-card ' + trioSpan + '">' +
+        '<div class="card-head"><h2>' + panelMarkHtml("activity", "indigo") + 'Global Most Traded</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h · " + volShown.length + (volAll.length > volShown.length ? "/" + volAll.length : "") + "</span></div>" +
+        '<p class="desc">Highest 24h trading volume across global exchanges &amp; networks.</p>' +
         '<div class="rows">' + volShown.map((c, idx) => globalCoinRow(c, { mode: "volume", maxVol, idx })).join("") + "</div>" +
         marketMoreBtn("globalVolume", volAll.length) +
       "</section>"
@@ -1826,6 +2422,7 @@ function renderGlobalMarketCards(gm) {
   syncDesktopNav();
   renderSidebarWatchlist();
   scheduleCardDepth();
+  initMarqueeScroll(root);
 }
 
 async function loadMarket() {
@@ -1836,11 +2433,14 @@ async function loadMarket() {
 
   if (targetScope === "global") {
     if (lastGlobalMarketState) {
-      renderGlobalMarketCards(lastGlobalMarketState);
+      renderGlobalMarketCards(lastGlobalMarketState, lastGlobalNftsState);
     } else {
       root.innerHTML = marketScopeBarHtml("global") + skeletonCards(4);
     }
-    const gm = await ep("globalMarket", "/api/market/global", 25000);
+    const [gm, ng] = await Promise.all([
+      ep("globalMarket", "/api/market/global", 25000),
+      ep("nftsGlobal", "/api/nfts/global", 25000),
+    ]);
     if (seq !== marketLoadSeq || state.marketScope !== "global") return;
     if (!gm) {
       if (!lastGlobalMarketState) {
@@ -1852,19 +2452,19 @@ async function loadMarket() {
       return;
     }
     lastGlobalMarketState = gm;
-    renderGlobalMarketCards(gm);
+    if (ng) lastGlobalNftsState = ng;
+    renderGlobalMarketCards(gm, ng || lastGlobalNftsState);
     dismissSplash();
     return;
   }
 
   if (lastMarketState) {
-    renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+    renderMarketCards(lastMarketState.v, lastMarketState.nftsAll);
   } else {
     root.innerHTML = marketScopeBarHtml("solana") + skeletonCards(4);
   }
-  const [v, g, n] = await Promise.all([
+  const [v, n] = await Promise.all([
     ep("volume", "/api/volume", 15000),
-    ep("gems", "/api/gems", 25000),
     ep("nfts", "/api/nfts", 15000),
   ]);
   if (seq !== marketLoadSeq || state.marketScope !== "solana") return;
@@ -1879,16 +2479,20 @@ async function loadMarket() {
     return;
   }
 
-  const gemsAll = [...(g?.gems || [])];
   const nftsAll = [...(n?.collections || [])];
-  lastMarketState = { v, gemsAll, nftsAll };
-  renderMarketCards(v, gemsAll, nftsAll);
+  lastMarketState = { v, nftsAll };
+  renderMarketCards(v, nftsAll);
   dismissSplash();
 
-  // Warm global market in the background so switching to All Market is instant
+  // Warm global market & NFTs in the background so switching to All Market is instant
   if (!lastGlobalMarketState) {
     ep("globalMarket", "/api/market/global", 25000).then((gm) => {
       if (gm) lastGlobalMarketState = gm;
+    });
+  }
+  if (!lastGlobalNftsState) {
+    ep("nftsGlobal", "/api/nfts/global", 25000).then((ng) => {
+      if (ng) lastGlobalNftsState = ng;
     });
   }
 }
@@ -2089,12 +2693,14 @@ function portfolioResultHtml(d, extra) {
       '<div class="card-head"><h2>' + panelMarkHtml(flaggedTokens.length ? "shieldAlert" : "shieldCheck", flaggedTokens.length ? "amber" : "emerald") + 'Safety Check</h2><span class="head-badge">' + svgIcon(flaggedTokens.length ? "shieldAlert" : "shieldCheck", "sm") + safety.checked + " checked · " + flaggedTokens.length + " flagged</span></div>" +
       (flaggedTokens.length
         ? '<div class="rows">' + flaggedTokens.map((t) =>
-            '<div class="row compact tap" data-gem-addr="' + esc(t.address) + '">' +
+            '<div class="row compact tap safety-row" data-gem-addr="' + esc(t.address) + '">' +
               avatarHtml(t.image, dash(t.symbol, "?")) +
-              '<div class="meta"><div class="t1">' + esc(dash(t.name, "?")) + ' <span class="t1-sub">' + esc(dash(t.symbol, "–")) + "</span></div>" +
-              '<div class="t2 mono">' + shortAddr(t.address) + "</div></div>" +
-              '<div class="flags">' +
-                safetyBadgeList(t, rwaByAddr[t.address]).join("") +
+              '<div class="safety-row-main">' +
+                '<div class="meta"><div class="t1">' + esc(dash(t.name, "?")) + ' <span class="t1-sub">' + esc(dash(t.symbol, "–")) + "</span></div>" +
+                '<div class="t2 mono">' + shortAddr(t.address) + "</div></div>" +
+                '<div class="flags">' +
+                  safetyBadgeList(t, rwaByAddr[t.address]).join("") +
+                "</div>" +
               "</div>" +
             "</div>").join("") + "</div>"
         : emptyStateHtml("shieldCheck", "ok", cleanSafetyMsg)) +
@@ -2398,20 +3004,20 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
   for (let g = 0; g <= 3; g++) {
     const val = min + (range * g) / 3;
     const yy = y(val);
-    ctx.strokeStyle = "rgba(186, 230, 253, 0.12)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padL, yy);
     ctx.lineTo(w - effPadR + 6, yy);
     ctx.stroke();
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#a1a1aa";
     ctx.fillText("$" + numID(val, dec, dec), w - effPadR + 9, yy + 3);
   }
 
   candles.forEach((p, i) => {
     const x = padL + slot * i + slot / 2;
     const up = p.c >= p.o;
-    const color = up ? "#22c55e" : "#fb7185";
+    const color = up ? "#22c55e" : "#ff453a";
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -2435,7 +3041,7 @@ function drawCandles(canvas, candles, { height = 200, padR = 54, showTime = true
       }
       return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
     };
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#a1a1aa";
     ctx.textAlign = "left";
     ctx.fillText(tickLabel(candles[0].t), padL, height - 5);
     ctx.textAlign = "center";
@@ -2516,6 +3122,7 @@ async function loadAlertsView() {
 
     '<section class="card span-12">' +
       '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Trend Signals</h2><span class="head-badge">' + svgIcon("activity", "sm") + sigs.length + " tokens</span></div>" +
+      '<div class="sig-table-head" aria-hidden="true"><span>Token</span><span>Signal</span><span>Strength &amp; Pool</span><span class="is-right">24h / Price</span><span></span></div>' +
       '<div class="rows sig-list">' + sigs.map(sigItem).join("") + "</div>" +
     "</section>";
 
@@ -4336,6 +4943,28 @@ function bindEvents() {
       return;
     }
 
+    if (e.target.closest("[data-spot-prev]")) {
+      renderSpotlightSlide(spotlightIdx - 1);
+      startSpotlightTimer();
+      return;
+    }
+
+    if (e.target.closest("[data-spot-next]")) {
+      renderSpotlightSlide(spotlightIdx + 1);
+      startSpotlightTimer();
+      return;
+    }
+
+    const spotDot = e.target.closest("[data-spot-dot]");
+    if (spotDot) {
+      const i = Number(spotDot.dataset.spotDot);
+      if (Number.isFinite(i)) {
+        renderSpotlightSlide(i);
+        startSpotlightTimer();
+      }
+      return;
+    }
+
     const weatherDayBtn = e.target.closest("[data-weather-date]");
     if (weatherDayBtn) {
       const picked = weatherDayBtn.dataset.weatherDate;
@@ -4521,7 +5150,7 @@ function bindEvents() {
         if (state.marketScope === "global" && lastGlobalMarketState) {
           renderGlobalMarketCards(lastGlobalMarketState);
         } else if (lastMarketState) {
-          renderMarketCards(lastMarketState.v, lastMarketState.gemsAll, lastMarketState.nftsAll);
+          renderMarketCards(lastMarketState.v, lastMarketState.nftsAll);
         }
       }
       return;
@@ -5194,9 +5823,9 @@ function createLiquidGlassRenderer(starCanvas) {
 
 function initStarfield() {
   const canvas = document.getElementById("starfield");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (canvas) canvas.style.display = "none";
+  document.querySelectorAll("canvas.lg-canvas").forEach((el) => el.remove());
+  return;
 
   const liquidGlass = createLiquidGlassRenderer(canvas);
 

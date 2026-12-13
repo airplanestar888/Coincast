@@ -341,6 +341,7 @@ app.get('/api/volume', cached('volume', cacheLib.DEFAULT_TTL_MS, () => cg.getVol
 app.get('/api/market/global', cached('market:global', cacheLib.DEFAULT_TTL_MS, () => cg.getGlobalMarket()));
 app.get('/api/gems', cached('gems', cacheLib.DEFAULT_TTL_MS, () => cg.getGems()));
 app.get('/api/nfts', cached('nfts', cacheLib.DEFAULT_TTL_MS, () => cg.getNfts()));
+app.get('/api/nfts/global', cached('nfts:global', cacheLib.DEFAULT_TTL_MS, () => cg.getGlobalNfts()));
 app.get('/api/trends', cached('trends', cacheLib.DEFAULT_TTL_MS, () => cg.getTrends()));
 app.get('/api/greed', cached('greed', cacheLib.DEFAULT_TTL_MS, () => cg.getGreed()));
 

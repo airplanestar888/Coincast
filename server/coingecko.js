@@ -241,8 +241,11 @@ const trendingPools = (page = 1, network = 'solana') =>
 const coinOhlc = (coinId, days = 1) =>
   cgGet(`/coins/${encodeURIComponent(coinId)}/ohlc`, { vs_currency: 'usd', days });
 
-const nftMarkets = ({ order = 'h24_volume_usd_desc', perPage = 50, page = 1 } = {}) =>
-  cgGet('/nfts/markets', { asset_platform_id: 'solana', order, per_page: perPage, page });
+const nftMarkets = ({ platform = 'solana', order = 'h24_volume_usd_desc', perPage = 50, page = 1 } = {}) => {
+  const params = { order, per_page: perPage, page };
+  if (platform) params.asset_platform_id = platform;
+  return cgGet('/nfts/markets', params);
+};
 
 const solMarketChart = ({ days = 365, interval = 'daily' } = {}) =>
   cgGet('/coins/solana/market_chart', { vs_currency: 'usd', days, interval });
@@ -1797,6 +1800,34 @@ async function getNfts() {
 }
 
 /* ------------------------------------------------------------------ */
+/* GET /api/nfts/global                                                */
+/* ------------------------------------------------------------------ */
+
+async function getGlobalNfts() {
+  const rows = await nftMarkets({ platform: null, order: 'h24_volume_usd_desc', perPage: 30, page: 1 });
+  if (!Array.isArray(rows)) throw new UpstreamError('Unexpected global /nfts/markets payload');
+  const collections = rows
+    .filter((nft) => nft && nft.id && (num(nft.volume_24h?.usd) ?? 0) > 0)
+    .map((nft) => ({
+      id: nft.id,
+      name: nft.name,
+      symbol: nft.symbol ?? null,
+      asset_platform_id: nft.asset_platform_id ?? null,
+      native_currency_symbol: nft.native_currency_symbol ?? null,
+      image: validImageUrl(nft.image?.small_2x, nft.image?.large, nft.image?.small),
+      floor_price_usd: num(nft.floor_price?.usd),
+      floor_price_native: num(nft.floor_price?.native_currency),
+      market_cap_usd: num(nft.market_cap?.usd),
+      volume_24h_usd: num(nft.volume_24h?.usd),
+      floor_change_24h_pct: num(nft.floor_price_in_usd_24h_percentage_change ?? nft.floor_price_24h_percentage_change?.usd),
+      total_supply: num(nft.total_supply),
+      url: `https://www.coingecko.com/en/nft/${nft.id}`,
+    }))
+    .slice(0, 20);
+  return { count: collections.length, collections };
+}
+
+/* ------------------------------------------------------------------ */
 /* GET /api/trends                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -2012,6 +2043,7 @@ module.exports = {
   getCoinsMulti,
   getGems,
   getNfts,
+  getGlobalNfts,
   getTrends,
   getGreed,
   getToken,
