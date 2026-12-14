@@ -283,6 +283,16 @@ const onchainTokenInfo = (address) => cgGet(`/onchain/networks/solana/tokens/${e
 const onchainTokenPools = (address) =>
   cgGet(`/onchain/networks/solana/tokens/${encodeURIComponent(address)}/pools`, { page: 1, include: 'dex' });
 
+const onchainSearchPools = (query, { network = 'solana', page = 1 } = {}) =>
+  cgGet('/onchain/search/pools', {
+    query,
+    network,
+    include: 'base_token,dex',
+    page,
+  });
+
+const catalogSearch = (query) => cgGet('/search', { query });
+
 const tokensMulti = (addresses) =>
   cgGet(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(addresses)}`, {
     include: 'top_pools',
@@ -862,6 +872,25 @@ function pickPrimaryCategory(categories) {
   return categories.find((c) => typeof c === 'string' && c.trim() && !ignore.test(c)) ?? categories[0] ?? null;
 }
 
+function resolveTrueFdv({ price, rawMcap, rawFdv, totalSupply, maxSupply, circSupply }) {
+  const supplyBasis = maxSupply ?? totalSupply;
+  if (
+    price !== null &&
+    price > 0 &&
+    supplyBasis !== null &&
+    supplyBasis > 0 &&
+    (rawFdv === null ||
+      (rawMcap !== null &&
+        Math.abs(rawFdv - rawMcap) <= Math.max(1, rawMcap * 0.0005) &&
+        circSupply !== null &&
+        circSupply > 0 &&
+        supplyBasis > circSupply * 1.005))
+  ) {
+    return round(price * supplyBasis, 2);
+  }
+  return rawFdv;
+}
+
 async function getCoin(id) {
   const [coin, platformData] = await Promise.all([
     coinById(id),
@@ -882,15 +911,58 @@ async function getCoin(id) {
     : null;
   const rawSolMint = typeof coin.platforms?.solana === 'string' && coin.platforms.solana.trim()
     ? coin.platforms.solana.trim()
-    : (platformData.map.get(coin.id) ?? null);
+    : (platformData.map.get(coin.id) ?? (coin.id === 'solana' ? NATIVE_SOL_SYSTEM : null));
   const isSolanaSpotlight =
     coin.id === 'solana' ||
     coin.id === 'wrapped-solana' ||
     coin.asset_platform_id === 'solana' ||
     platformData.nativeSet.has(coin.id);
 
+  let solInfoAttrs = null;
+  let solPoolAttrs = null;
+  let solDexName = null;
+  let solRpcMint = null;
+  const lookupSolMint = rawSolMint ? resolveMintAddress(rawSolMint) : null;
+  if (lookupSolMint) {
+    const [cgInfo, cgPools] = await Promise.all([
+      onchainTokenInfo(lookupSolMint).catch(() => null),
+      onchainTokenPools(lookupSolMint).catch(() => null),
+    ]);
+    solInfoAttrs = cgInfo?.data?.attributes ?? null;
+    solPoolAttrs = topPoolAttributes(cgPools);
+    const poolRows = Array.isArray(cgPools?.data) ? cgPools.data : [];
+    const poolIncluded = indexIncluded(cgPools?.included);
+    const poolWithAge =
+      poolRows.find((row) => typeof row?.attributes?.pool_created_at === 'string' && row.attributes.pool_created_at) ??
+      poolRows[0];
+    solDexName = poolIncluded.get(poolWithAge?.relationships?.dex?.data?.id)?.attributes?.name ?? null;
+    if (!solInfoAttrs || (parseTriFlag(solInfoAttrs.mint_authority) === null && parseTriFlag(solInfoAttrs.freeze_authority) === null)) {
+      solRpcMint = await rpcSolanaMintInfo(lookupSolMint).catch(() => null);
+    }
+  }
+
+  const safetyAttrs = solInfoAttrs || solRpcMint
+    ? {
+        ...(solInfoAttrs || {}),
+        mint_authority: solInfoAttrs?.mint_authority ?? solRpcMint?.mint_authority ?? null,
+        freeze_authority: solInfoAttrs?.freeze_authority ?? solRpcMint?.freeze_authority ?? null,
+      }
+    : null;
+
+  const priceUsd = num(market.current_price?.usd);
+  const rawMcap = num(market.market_cap?.usd);
+  const rawFdv = num(market.fully_diluted_valuation?.usd);
+  const circSupply = num(market.circulating_supply);
+  const totalSupply = num(market.total_supply);
+  const maxSupply = num(market.max_supply);
+  const poolCreatedAt = solPoolAttrs?.pool_created_at ?? null;
+  if (rawSolMint && (!cachedRwaMap || Date.now() - cachedRwaAt > 30 * 60_000)) {
+    await getRwas().catch(() => null);
+  }
+
   return {
     id: coin.id,
+    address: rawSolMint,
     name: coin.name ?? coin.id,
     symbol: coin.symbol ? String(coin.symbol).toUpperCase() : null,
     logo: validImageUrl(coin.image?.large, coin.image?.small, coin.image?.thumb),
@@ -899,22 +971,32 @@ async function getCoin(id) {
     asset_platform_id: coin.asset_platform_id ?? null,
     solana_address: rawSolMint,
     is_solana_spotlight: isSolanaSpotlight,
-    price_usd: num(market.current_price?.usd),
+    dex: solDexName,
+    price_usd: priceUsd,
     change_24h_pct: num(market.price_change_percentage_24h),
     change_7d_pct: num(market.price_change_percentage_7d),
-    market_cap_usd: num(market.market_cap?.usd),
-    fdv_usd: num(market.fully_diluted_valuation?.usd),
+    market_cap_usd: rawMcap,
+    fdv_usd: resolveTrueFdv({ price: priceUsd, rawMcap, rawFdv, totalSupply, maxSupply, circSupply }),
     volume_24h_usd: num(market.total_volume?.usd),
+    reserve_in_usd: num(solPoolAttrs?.reserve_in_usd),
+    buys_24h: num(solPoolAttrs?.transactions?.h24?.buys),
+    sells_24h: num(solPoolAttrs?.transactions?.h24?.sells),
+    pool_created_at: poolCreatedAt,
+    age_hours: hoursSince(poolCreatedAt),
+    holders: num(solInfoAttrs?.holders?.count),
     high_24h_usd: num(market.high_24h?.usd),
     low_24h_usd: num(market.low_24h?.usd),
     ath_usd: num(market.ath?.usd),
     ath_change_pct: num(market.ath_change_percentage?.usd),
-    circulating_supply: num(market.circulating_supply),
-    total_supply: num(market.total_supply),
-    max_supply: num(market.max_supply),
+    circulating_supply: circSupply,
+    total_supply: totalSupply,
+    max_supply: maxSupply,
+    rwa: rawSolMint ? (cachedRwaMap?.[resolveMintAddress(rawSolMint)] ?? null) : null,
+    safety: safetyAttrs && rawSolMint ? shapeTokenSafety(safetyAttrs, resolveMintAddress(rawSolMint)) : null,
     links: {
       website: homepage,
       twitter: twitterHandle ? `https://x.com/${twitterHandle}` : null,
+      solscan: rawSolMint ? `https://solscan.io/token/${resolveMintAddress(rawSolMint)}` : null,
       explorer,
       coingecko: `https://www.coingecko.com/en/coins/${encodeURIComponent(coin.id)}`,
     },
@@ -1137,8 +1219,19 @@ async function getToken(address) {
       }
     : null;
 
+  const priceUsd = num(market?.current_price?.usd) ?? num(cgTokenAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd);
+  const rawMcap = num(market?.market_cap?.usd) ?? num(cgTokenAttrs?.market_cap_usd) ?? num(poolAttrs?.market_cap_usd);
+  const rawFdv = num(market?.fully_diluted_valuation?.usd) ?? num(cgTokenAttrs?.fdv_usd) ?? num(poolAttrs?.fdv_usd);
+  const circSupply = num(market?.circulating_supply);
+  const totalSupply = num(market?.total_supply) ?? num(cgTokenAttrs?.normalized_total_supply);
+  const maxSupply = num(market?.max_supply);
+  const fdvUsd = resolveTrueFdv({ price: priceUsd, rawMcap, rawFdv, totalSupply, maxSupply, circSupply });
+
   return {
+    id: contract?.id ?? null,
     address: resolvedAddress,
+    solana_address: resolvedAddress,
+    rank: num(contract?.market_cap_rank),
     name: contract?.name ?? cgTokenAttrs?.name ?? cgAttrs?.name ?? baseAttrs?.name ?? poolBaseName(poolAttrs),
     symbol: contract?.symbol
       ? String(contract.symbol).toUpperCase()
@@ -1155,13 +1248,21 @@ async function getToken(address) {
       solscan: `https://solscan.io/token/${resolvedAddress}`,
       coingecko: contract?.id ? `https://www.coingecko.com/en/coins/${contract.id}` : null,
     },
-    price_usd: num(market?.current_price?.usd) ?? num(cgTokenAttrs?.price_usd) ?? num(poolAttrs?.base_token_price_usd),
-    fdv_usd: num(market?.fully_diluted_valuation?.usd) ?? num(cgTokenAttrs?.fdv_usd) ?? num(poolAttrs?.fdv_usd),
-    market_cap_usd: num(market?.market_cap?.usd) ?? num(cgTokenAttrs?.market_cap_usd) ?? num(poolAttrs?.market_cap_usd),
+    price_usd: priceUsd,
+    fdv_usd: fdvUsd,
+    market_cap_usd: rawMcap,
     volume_24h_usd:
       num(market?.total_volume?.usd) ?? num(cgTokenAttrs?.volume_usd?.h24) ?? num(poolAttrs?.volume_usd?.h24),
     reserve_in_usd: num(poolAttrs?.reserve_in_usd) ?? num(cgTokenAttrs?.total_reserve_in_usd),
     change_24h_pct: num(market?.price_change_percentage_24h) ?? num(poolAttrs?.price_change_percentage?.h24),
+    change_7d_pct: num(market?.price_change_percentage_7d),
+    high_24h_usd: num(market?.high_24h?.usd),
+    low_24h_usd: num(market?.low_24h?.usd),
+    ath_usd: num(market?.ath?.usd),
+    ath_change_pct: num(market?.ath_change_percentage?.usd),
+    circulating_supply: circSupply,
+    total_supply: totalSupply,
+    max_supply: maxSupply,
     buys_24h: num(poolAttrs?.transactions?.h24?.buys),
     sells_24h: num(poolAttrs?.transactions?.h24?.sells),
     pool_created_at: poolCreatedAt,
@@ -2056,6 +2157,135 @@ async function getTrends() {
   };
 }
 
+async function searchAssets(rawQuery) {
+  const q = String(rawQuery ?? '').trim();
+  if (!q) return { query: '', count: 0, results: [] };
+
+  const [catalogRes, poolsRes, platformData] = await Promise.all([
+    catalogSearch(q).catch((err) => {
+      if (err.status === 429) throw err;
+      return null;
+    }),
+    onchainSearchPools(q, { network: 'solana', page: 1 }).catch(() => null),
+    getSolanaPlatformData().catch(() => null),
+  ]);
+
+  const included = indexIncluded(poolsRes?.included);
+  const rawPools = Array.isArray(poolsRes?.data) ? poolsRes.data : [];
+  const poolTokens = dedupeBy(
+    rawPools.map((pool) => poolSummary(pool, included)).filter((p) => p.base_token_address),
+    (p) => p.base_token_address,
+    (p) => p.volume_24h_usd,
+  ).map((p) => ({
+    kind: 'token',
+    id: p.coingecko_coin_id ?? null,
+    address: p.base_token_address,
+    symbol: p.base_symbol ? String(p.base_symbol).toUpperCase() : 'SPL',
+    name: p.base_name || p.name || p.base_symbol || 'Solana Token',
+    image: p.image,
+    price_usd: p.price_usd,
+    fdv_usd: p.fdv_usd,
+    market_cap_usd: p.market_cap_usd,
+    liquidity_usd: p.reserve_in_usd,
+    volume_24h_usd: p.volume_24h_usd,
+    change_24h_pct: p.change_24h_pct,
+    dex: p.dex,
+    rank: null,
+  }));
+
+  const seenCoinIds = new Set(poolTokens.map((t) => t.id).filter(Boolean));
+  const rawCoins = Array.isArray(catalogRes?.coins) ? catalogRes.coins : [];
+  const coinResults = [];
+  for (const c of rawCoins.slice(0, 12)) {
+    if (!c?.id) continue;
+    const solMint = platformData?.map?.get(c.id) ?? null;
+    if (solMint && poolTokens.some((t) => t.address === solMint)) {
+      const existing = poolTokens.find((t) => t.address === solMint);
+      if (existing && !existing.rank) existing.rank = num(c.market_cap_rank);
+      if (existing && !existing.image) existing.image = validImageUrl(c.large, c.thumb);
+      continue;
+    }
+    if (seenCoinIds.has(c.id)) continue;
+    coinResults.push({
+      kind: solMint ? 'token' : 'coin',
+      id: c.id,
+      address: solMint,
+      symbol: c.symbol ? String(c.symbol).toUpperCase() : String(c.id).toUpperCase(),
+      name: c.name || c.id,
+      image: validImageUrl(c.large, c.thumb),
+      price_usd: null,
+      fdv_usd: null,
+      market_cap_usd: null,
+      liquidity_usd: null,
+      volume_24h_usd: null,
+      change_24h_pct: null,
+      dex: null,
+      rank: num(c.market_cap_rank),
+    });
+  }
+
+  const rawNfts = Array.isArray(catalogRes?.nfts) ? catalogRes.nfts : [];
+  const nftResults = rawNfts.slice(0, 5).map((n) => ({
+    kind: 'nft',
+    id: n.id,
+    address: null,
+    symbol: n.symbol ? String(n.symbol).toUpperCase() : 'NFT',
+    name: n.name || n.id,
+    image: validImageUrl(n.thumb),
+    price_usd: null,
+    fdv_usd: null,
+    market_cap_usd: null,
+    liquidity_usd: null,
+    volume_24h_usd: null,
+    change_24h_pct: null,
+    dex: null,
+    rank: null,
+  })).filter((n) => n.id);
+
+  const combined = [...poolTokens, ...coinResults, ...nftResults];
+  const symStats = new Map();
+  for (const item of combined) {
+    const sym = String(item.symbol || '').toUpperCase();
+    if (!sym) continue;
+    const st = symStats.get(sym) || { count: 0, maxFdv: 0 };
+    st.count += 1;
+    const val = item.fdv_usd ?? item.market_cap_usd ?? 0;
+    if (val > st.maxFdv) st.maxFdv = val;
+    symStats.set(sym, st);
+  }
+  const ql = q.toLowerCase();
+  const scored = combined.map((item) => {
+    const sym = String(item.symbol || '').toUpperCase();
+    const st = symStats.get(sym);
+    const val = item.fdv_usd ?? item.market_cap_usd ?? 0;
+    const isDup = Boolean(st && st.count > 1);
+    const isLowFdvClone = Boolean(isDup && st.maxFdv >= 500_000 && val > 0 && val < st.maxFdv * 0.02);
+    const symL = sym.toLowerCase();
+    const nameL = String(item.name || '').toLowerCase();
+    let score = 0;
+    if (symL === ql) score += 100;
+    else if (nameL === ql) score += 95;
+    else if (symL.startsWith(ql)) score += 80;
+    else if (nameL.startsWith(ql)) score += 70;
+    else score += 40;
+    if (item.rank !== null && item.rank > 0) score += Math.max(1, 30 - Math.log10(item.rank) * 8);
+    if (item.volume_24h_usd) score += Math.min(25, Math.log10(item.volume_24h_usd + 1) * 3.5);
+    if (isLowFdvClone) score -= 25;
+    return {
+      ...item,
+      is_duplicate_symbol: isDup,
+      is_low_fdv_clone: isLowFdvClone,
+      _score: score,
+    };
+  }).sort((a, b) => b._score - a._score).slice(0, 18).map(({ _score, ...rest }) => rest);
+
+  return {
+    query: q,
+    count: scored.length,
+    results: scored,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* GET /api/health                                                     */
 /* ------------------------------------------------------------------ */
@@ -2093,6 +2323,7 @@ module.exports = {
   getCoin,
   getCoinChart,
   getCoinsMulti,
+  searchAssets,
   getGems,
   getNfts,
   getGlobalNfts,

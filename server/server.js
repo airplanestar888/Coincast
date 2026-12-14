@@ -298,6 +298,7 @@ app.get('/api', (req, res) => {
       '/api/coin/:id': 'Global coin market overview (rank, price, MCap, FDV, ATH, supply & links)',
       '/api/coin/:id/chart': '7-day CoinGecko OHLC candlestick bars for any global coin',
       '/api/coins/multi?ids=<csv>': 'Batch live market figures for up to 30 global CoinGecko coin IDs',
+      '/api/search?q=<query>': 'Live CoinGecko token, pool, coin & NFT search with Solana mint disambiguation',
       '/api/gems': 'New Solana pools (<48h) with FDV >= $1M',
       '/api/nfts': 'Solana NFT collections ordered by 24h volume momentum',
       '/api/nfts/:id': 'Metadata for one CoinGecko NFT collection',
@@ -342,6 +343,16 @@ app.get('/api/market/global', cached('market:global', cacheLib.DEFAULT_TTL_MS, (
 app.get('/api/gems', cached('gems', cacheLib.DEFAULT_TTL_MS, () => cg.getGems()));
 app.get('/api/nfts', cached('nfts', cacheLib.DEFAULT_TTL_MS, () => cg.getNfts()));
 app.get('/api/nfts/global', cached('nfts:global', cacheLib.DEFAULT_TTL_MS, () => cg.getGlobalNfts()));
+
+app.get('/api/search', (req, res, next) => {
+  const q = String(req.query.q ?? '').trim();
+  if (!q || q.length > 80) {
+    return res.status(400).json({
+      error: { code: 'INVALID_QUERY', message: 'Provide ?q=<1..80 char token name, symbol, or mint>.' },
+    });
+  }
+  return cached(`search:${q.toLowerCase()}`, 45_000, () => cg.searchAssets(q))(req, res, next);
+});
 app.get('/api/trends', cached('trends', cacheLib.DEFAULT_TTL_MS, () => cg.getTrends()));
 app.get('/api/greed', cached('greed', cacheLib.DEFAULT_TTL_MS, () => cg.getGreed()));
 
