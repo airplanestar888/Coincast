@@ -432,37 +432,38 @@ async function ep(name, path, timeoutMs) {
 
 /* ---------------- Status Notch ---------------- */
 
-function updateIsland() {
-  const dot = $("#live-dot");
-  const label = $("#live-label");
-  if (!dot || !label) return;
+function currentLiveState() {
   if (inflight > 0) {
     const ROOTS = { home: "#home-root", market: "#market-root", portfolio: "#portfolio-root", alert: "#alert-root" };
     const root = document.querySelector(ROOTS[state.tab] || "#home-root");
     const viewHasData = !!root && !!root.querySelector(".card:not(.is-loading)");
-    dot.className = "dot connecting";
-    label.textContent = viewHasData ? "Syncing…" : "Initializing…";
-    return;
+    return { cls: "dot connecting", text: viewHasData ? "Syncing…" : "Initializing…" };
   }
   const cacheVals = Object.values(epCache);
   const hasAnyData =
     cacheVals.some((c) => c.source === "live" || c.source === "stale") ||
     (state.wallet && (pfSrc === "live" || pfSrc === "stale"));
-  if (!hasAnyData) {
-    dot.className = "dot err";
-    label.textContent = "Offline";
-    return;
-  }
+  if (!hasAnyData) return { cls: "dot err", text: "Offline" };
   const hasStale =
     (state.tab === "portfolio" && state.wallet && pfSrc === "stale") ||
     cacheVals.some((c) => c.source === "stale");
-  if (hasStale) {
-    dot.className = "dot connecting";
-    label.textContent = "Stale";
-    return;
-  }
-  dot.className = "dot live";
-  label.textContent = "Live";
+  if (hasStale) return { cls: "dot connecting", text: "Stale" };
+  return { cls: "dot live", text: "Live" };
+}
+
+function deskLiveBadgeHtml() {
+  const st = currentLiveState();
+  return '<span class="head-badge desk-inline-live" role="status" aria-live="polite"><span class="' + st.cls + '" data-live-dot></span><span data-live-label>' + esc(st.text) + "</span></span>";
+}
+
+function updateIsland() {
+  const st = currentLiveState();
+  const dot = $("#live-dot");
+  const label = $("#live-label");
+  if (dot) dot.className = st.cls;
+  if (label) label.textContent = st.text;
+  document.querySelectorAll("[data-live-dot]").forEach((el) => { el.className = st.cls; });
+  document.querySelectorAll("[data-live-label]").forEach((el) => { el.textContent = st.text; });
 }
 
 /* ---------------- Shared Row Renderers ---------------- */
@@ -2135,7 +2136,7 @@ async function loadHome() {
     (gr ? weatherHeroHtml(gr) : "") +
     '<section id="solana-pulse-card" class="card card-hero card-solana span-5">' +
       solWatermarkHtml("home") +
-      '<div class="card-head"><h2>' + solMarkHtml("home") + '02 // Solana Pulse</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+      '<div class="card-head"><h2>' + solMarkHtml("home") + '02 // Solana Pulse</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<p class="hero-sub"><span>' + v.tokens.length + " top coins</span><span>·</span><span>Updated " + relTime(epCache["volume"]?.ts || Date.now()) + "</span></p>" +
       '<div class="pulse-ratio-wrap">' +
@@ -2214,6 +2215,13 @@ function marketMoreBtn(key, total) {
   return '<button type="button" class="btn ghost sm market-more" data-market-more="' + key + '">' +
     (expanded ? "Show less" : "Show all") +
   "</button>";
+}
+
+function balanceTrioLists(top, gain, vol) {
+  const nonEmpty = [top.length, gain.length, vol.length].filter((n) => n > 0);
+  if (nonEmpty.length < 2) return [top, gain, vol];
+  const cap = Math.min(...nonEmpty);
+  return [top.slice(0, cap), gain.slice(0, cap), vol.slice(0, cap)];
 }
 
 function solInlineTagHtml() {
@@ -2306,18 +2314,19 @@ function renderMarketCards(v, nftsAll) {
   const root = $("#market-root");
   if (!root || !v) return;
   const allTokens = Array.isArray(v.tokens) ? v.tokens : [];
-  const topAll = [...allTokens]
+  const rawTop = [...allTokens]
     .filter((t) => (t.market_cap_usd ?? 0) > 0)
     .sort((a, b) => (b.market_cap_usd ?? 0) - (a.market_cap_usd ?? 0))
     .slice(0, 50);
-  const gainAll = [...allTokens]
+  const rawGain = [...allTokens]
     .filter((t) => !STABLE_SYMS.has(String(t.symbol || "").toUpperCase()) && t.change_24h_pct != null && ((t.market_cap_usd ?? 0) >= 1e6 || (t.volume_24h_usd ?? 0) >= 250e3))
     .sort((a, b) => (b.change_24h_pct ?? -Infinity) - (a.change_24h_pct ?? -Infinity))
-    .slice(0, 20);
-  const volAll = [...allTokens]
+    .slice(0, 50);
+  const rawVol = [...allTokens]
     .filter((t) => (t.volume_24h_usd ?? 0) > 0)
     .sort((a, b) => (b.volume_24h_usd ?? 0) - (a.volume_24h_usd ?? 0))
     .slice(0, 50);
+  const [topAll, gainAll, volAll] = balanceTrioLists(rawTop, rawGain, rawVol);
   const maxVol = Math.max(1, ...volAll.map((t) => t.volume_24h_usd || 0));
 
   const topShown = marketExpanded.solanaTop ? topAll : topAll.slice(0, INITIAL_MARKET_ITEMS);
@@ -2331,7 +2340,7 @@ function renderMarketCards(v, nftsAll) {
     marketScopeBarHtml("solana") +
     '<section class="card card-hero card-solana span-12">' +
       solWatermarkHtml("mkt") +
-      '<div class="card-head"><h2>' + solMarkHtml("mkt") + 'Solana Volume</h2><span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></div>" +
+      '<div class="card-head"><h2>' + solMarkHtml("mkt") + 'Solana Volume</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("clock", "sm") + "24h</span></span></div>" +
       '<div class="big">' + fmtUsd(v.total_volume_24h_usd) + "</div>" +
       '<div class="mpills" style="margin-top:6px">' +
         '<span class="mpill teal">' + svgIcon("activity", "sm") + "Native: " + fmtUsd(v.native_volume_24h_usd) + "</span>" +
@@ -2353,7 +2362,7 @@ function renderMarketCards(v, nftsAll) {
 
     (gainAll.length
       ? '<section class="card global-trio-card sol-trio-card ' + trioSpan + '">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Solana Gainers</h2><span class="head-badge">24h · Liquid Tokens</span></div>' +
+        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Solana Gainers</h2><span class="head-badge">24h · ' + gainShown.length + (gainAll.length > gainShown.length ? "/" + gainAll.length : "") + "</span></div>" +
         '<p class="desc">Strongest 24h percentage movers among liquid Solana tokens.</p>' +
         '<div class="rows">' + gainShown.map((t, idx) => solanaCoinRow(t, { mode: "gainer", idx })).join("") + "</div>" +
         marketMoreBtn("solanaGainers", gainAll.length) +
@@ -2379,9 +2388,10 @@ function renderGlobalMarketCards(gm, ng) {
   const root = $("#market-root");
   if (!root || !gm) return;
   const ov = gm.overview || {};
-  const topAll = Array.isArray(gm.top_coins) ? gm.top_coins : [];
-  const gainAll = Array.isArray(gm.gainers) ? gm.gainers : [];
-  const volAll = Array.isArray(gm.most_traded) ? gm.most_traded : [];
+  const rawTop = Array.isArray(gm.top_coins) ? gm.top_coins : [];
+  const rawGain = Array.isArray(gm.gainers) ? gm.gainers : [];
+  const rawVol = Array.isArray(gm.most_traded) ? gm.most_traded : [];
+  const [topAll, gainAll, volAll] = balanceTrioLists(rawTop, rawGain, rawVol);
   const maxVol = Math.max(1, ...volAll.map((c) => c.volume_24h_usd || 0));
 
   const topShown = marketExpanded.globalTop ? topAll : topAll.slice(0, INITIAL_MARKET_ITEMS);
@@ -2395,7 +2405,7 @@ function renderGlobalMarketCards(gm, ng) {
     marketScopeBarHtml("global") +
     '<section class="card card-hero card-coingecko span-12">' +
       cgWatermarkHtml() +
-      '<div class="card-head"><h2>' + cgMarkHtml("globe") + 'Global Crypto Market</h2><span class="head-badge">' + svgIcon("globe", "sm") + "All Networks · 24h</span></div>" +
+      '<div class="card-head"><h2>' + cgMarkHtml("globe") + 'Global Crypto Market</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("globe", "sm") + "All Networks · 24h</span></span></div>" +
       '<div class="big" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">' +
         '<span>' + fmtUsd(ov.total_market_cap_usd) + "</span>" +
         (ov.market_cap_change_24h_pct != null ? chip(ov.market_cap_change_24h_pct) : "") +
@@ -2426,7 +2436,7 @@ function renderGlobalMarketCards(gm, ng) {
 
     (gainAll.length
       ? '<section class="card global-trio-card ' + trioSpan + '">' +
-        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Global Gainers</h2><span class="head-badge">24h · Top 150 MCap</span></div>' +
+        '<div class="card-head"><h2>' + panelMarkHtml("arrowUp", "emerald") + 'Global Gainers</h2><span class="head-badge">24h · ' + gainShown.length + (gainAll.length > gainShown.length ? "/" + gainAll.length : "") + "</span></div>" +
         '<p class="desc">Strongest 24h movers among liquid global market-cap leaders.</p>' +
         '<div class="rows">' + gainShown.map((c, idx) => globalCoinRow(c, { mode: "gainer", idx })).join("") + "</div>" +
         marketMoreBtn("globalGainers", gainAll.length) +
@@ -2583,7 +2593,7 @@ function portfolioFormHtml(initialValue = "", errorMsg = "") {
   const presetBtns = portfolioPresetsHtml();
   return (
     '<section class="card span-12">' +
-      '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Wallet Radar</h2><span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></div>" +
+      '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Wallet Radar</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("shieldCheck", "sm") + "Read-only</span></span></div>" +
       '<p class="desc">Connect a wallet or paste any Solana address to inspect balances, PnL, RWA &amp; safety.</p>' +
       '<form id="wallet-form" autocomplete="off">' +
         '<div class="cmdbar">' +
@@ -2711,7 +2721,7 @@ function isLiquidMainHolding(h) {
 function portfolioLoadingHtml(addr) {
   return (
     '<section class="card span-12">' +
-      '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Inspecting Solana Wallet…</h2><span class="head-badge">' + svgIcon("clock", "sm") + "Loading</span></div>" +
+      '<div class="card-head"><h2>' + panelMarkHtml("radar", "blue") + 'Inspecting Solana Wallet…</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("clock", "sm") + "Loading</span></span></div>" +
       '<p class="desc">Fetching on-chain SPL balances, PnL &amp; safety checks for <span class="mono">' + esc(shortAddr(addr)) + "</span>…</p>" +
       '<div class="skel-line w60"></div><div class="skel-line w80"></div>' +
     "</section>" +
@@ -2803,6 +2813,7 @@ function portfolioResultHtml(d, extra) {
           '<button type="button" class="btn ghost sm" data-share-url="' + esc(location.origin + "/share/wallet/" + d.address) + '" data-share-title="' + esc(shortAddr(d.address) + " · CoinCast Wallet") + '" data-share-text="' + esc("Solana Wallet " + shortAddr(d.address) + (d.total_value_usd != null ? " (" + fmtUsd(d.total_value_usd) + ")" : "") + " on CoinCast") + '" data-share-msg="Wallet link copied — paste anywhere to share">' + svgIcon("share", "sm") + "Share Link</button>" +
           '<a class="btn ghost sm" href="https://solscan.io/account/' + esc(d.address) + '" target="_blank" rel="noopener">' + svgIcon("external", "sm") + "Solscan</a>" +
           '<button type="button" id="change-wallet" class="btn ghost sm">' + svgIcon("search", "sm") + "Change Address</button>" +
+          deskLiveBadgeHtml() +
         "</div>" +
       "</div>" +
     "</section>" +
@@ -3184,13 +3195,13 @@ async function loadAlertsView() {
     "</section>" +
 
     '<section class="card span-5">' +
-      '<div class="card-head"><h2>' + panelMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></div>" +
+      '<div class="card-head"><h2>' + panelMarkHtml("layers") + 'Signal Guide</h2><span class="head-badge-group">' + deskLiveBadgeHtml() + '<span class="head-badge">' + svgIcon("radar", "sm") + "56% Pool · 44% OHLC</span></span></div>" +
       '<p class="desc">Each signal combines 24h DEX pool momentum (56%) with 30-minute OHLC candle structure (44%), never future predictions:</p>' +
       '<ul class="sig-types">' +
-        '<li><span class="tag t-up">' + svgIcon("arrowUp", "sm") + 'Upward momentum</span> sustained positive 24h move &amp; rising OHLC closes</li>' +
-        '<li><span class="tag">' + svgIcon("activity", "sm") + 'Flat / Mixed</span> range-bound or diverging between 24h pool &amp; OHLC</li>' +
-        '<li><span class="tag t-down">' + svgIcon("arrowDown", "sm") + 'Downward momentum</span> negative 24h move &amp; declining OHLC structure</li>' +
-        '<li><span class="strength"><i class="on"></i><i class="on"></i><i class="on"></i> Strong</span> 24h volume turnover vs. pool liquidity depth</li>' +
+        '<li><span class="sig-type-key"><span class="tag t-up">' + svgIcon("arrowUp", "sm") + 'Upward momentum</span></span><span class="sig-type-val">Sustained positive 24h move &amp; rising OHLC closes</span></li>' +
+        '<li><span class="sig-type-key"><span class="tag">' + svgIcon("activity", "sm") + 'Flat / Mixed</span></span><span class="sig-type-val">Range-bound or diverging between 24h pool &amp; OHLC</span></li>' +
+        '<li><span class="sig-type-key"><span class="tag t-down">' + svgIcon("arrowDown", "sm") + 'Downward momentum</span></span><span class="sig-type-val">Negative 24h move &amp; declining OHLC structure</span></li>' +
+        '<li><span class="sig-type-key"><span class="tag sig-str-pill"><span class="strength"><i class="on"></i><i class="on"></i><i class="on"></i> Strong</span></span></span><span class="sig-type-val">24h volume turnover vs. pool liquidity depth</span></li>' +
       "</ul>" +
     "</section>" +
 

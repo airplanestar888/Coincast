@@ -456,9 +456,9 @@ canvas.lg-canvas,
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
   min-width: 0;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
 }
 
 .card h2 {
@@ -474,10 +474,10 @@ canvas.lg-canvas,
 }
 
 .card .desc {
-  margin: 2px 0 12px;
+  margin: 0 0 14px;
   font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink2);
 }
 
@@ -536,6 +536,17 @@ canvas.lg-canvas,
   padding: 3px 8.5px;
   border-radius: 999px;
   white-space: nowrap;
+}
+
+.head-badge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.desk-inline-live {
+  display: none;
 }
 
 .tag {
@@ -1862,8 +1873,33 @@ input.wallet::placeholder { font-family: inherit; color: var(--ink3); }
 
 /* ---------------- Signals / Chart ---------------- */
 
-.sig-types { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
-.sig-types li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); }
+.sig-types { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.sig-types li {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink2);
+}
+.sig-types li:last-child { padding-bottom: 2px; }
+.sig-type-key { display: flex; align-items: center; min-width: 0; }
+.sig-type-val { min-width: 0; color: var(--ink2); }
+.sig-str-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 4px 10px;
+}
+@media (max-width: 560px) {
+  .sig-types li {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 10px 0;
+  }
+}
 
 .sig {
   padding: 11px 6px;
@@ -1890,7 +1926,7 @@ input.wallet::placeholder { font-family: inherit; color: var(--ink3); }
 .sig p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.45; }
 .sig-sub { font-size: 11.5px !important; color: var(--ink2) !important; margin-top: 3px !important; }
 
-.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 select.sym {
   height: 36px;
   border-radius: 0px;
@@ -4989,16 +5025,22 @@ input.wallet:focus {
   }
 
   .topbar {
-    position: relative !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: flex-end !important;
-    gap: 16px !important;
-    padding: 0 0 8px !important;
-    margin-bottom: 8px !important;
-    background: transparent !important;
-    border-bottom: none !important;
-    backdrop-filter: none !important;
+    display: none !important;
+  }
+
+  .views {
+    padding-top: 0 !important;
+  }
+
+  .desk-inline-live {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .desk-inline-live .dot {
+    width: 6px;
+    height: 6px;
   }
 
   .topbar .brand {
@@ -5046,7 +5088,30 @@ input.wallet:focus {
 }
 
 .global-trio-card .row {
-  padding: 9px 10px;
+  position: relative;
+  padding: 9px 10px 11px;
+  min-height: 62px;
+}
+
+.global-trio-card .row .t1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.global-trio-card .row .meta-line {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.global-trio-card .row .vbar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 3px;
+  margin-top: 0;
+  height: 2px;
 }
 
 .safety-row {
